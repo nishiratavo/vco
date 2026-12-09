@@ -1,7 +1,22 @@
 # vco
-Eurorack VCO based on Juno-106 with STM32F103
+Eurorack dual VCO based on the Juno-106 DCO design, with an STM32F103 (Blue Pill).
 
-The development environment is based on the repos [STM32-base](https://github.com/STM32-base/STM32-base) and 
-[STM32-base-STM32Cube](https://github.com/STM32-base/STM32-base-STM32Cube), following the steps in the [guide](https://stm32-base.org/guides/setup).
+Inspired by Thea Flowers' [The design of the Juno DCO](https://blog.thea.codes/the-design-of-the-juno-dco/)
+and her [Castor & Pollux](https://github.com/wntrblm/Castor_and_Pollux). See [PLAN.md](PLAN.md) for the
+design and roadmap.
 
-I made some changes to the makefile, so the tools folder should be in the root of the git repo. The tools folder is the same as described in the [guide](https://stm32-base.org/guides/setup).
+## Building
+
+The toolchain is expected in `tools/` at the root of the repo (the Arm GNU toolchain, as described in the
+STM32-base [setup guide](https://stm32-base.org/guides/setup)). The startup and linker files come from
+[STM32-base](https://github.com/STM32-base/STM32-base) and the HAL from
+[STM32-base-STM32Cube](https://github.com/STM32-base/STM32-base-STM32Cube).
+
+```sh
+cd vco
+make          # firmware -> build/vco.elf, build/vco.bin
+make test     # host unit tests for the pitch math (needs gcc)
+make flash    # flash with st-flash (ST-Link)
+```
+
+Debug output: 115200 8N1 on PA9 (USART1 TX), e.g. `picocom -b 115200 /dev/ttyUSB0`.

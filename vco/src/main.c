@@ -1,433 +1,152 @@
-#include <stdint.h>
-#include <math.h>
-#include "stm32f1xx.h"
+/*
+ * main.c - dual Juno-style DCO on an STM32F103 (Blue Pill).
+ *
+ * Control flow:
+ *   TIM3 -> ADC scan (16 kHz) -> DMA -> every 8 scans cv_frame_ready() (2 kHz):
+ *     pitch CV + tune -> smoothed pitch -> period -> timer registers (glitch-free)
+ *                                               -> ramp charge DAC codes
+ *   main loop: sends the DAC codes over I2C and prints a status line.
+ */
+#include "board.h"
+#include "config.h"
+#include "cv.h"
+#include "dco.h"
+#include "debug.h"
+#include "mcp4728.h"
+#include "pitch.h"
 #include "stm32f1xx_hal.h"
 
-#define ADC_BUFFERSIZE 2
+#define NUM_OSC 2
 
-ADC_HandleTypeDef adcHandle;
-TIM_HandleTypeDef timHandle;
-TIM_HandleTypeDef timAdcHandle;
+/* raw16 counts per input volt and at 0 V, from the default front-end */
+#define RAW16_PER_V    (CV_ADC_V_PER_V / CV_ADC_VREF * 65536.0)
+#define RAW16_AT_0V    (CV_ADC_V_AT_0V / CV_ADC_VREF * 65536.0)
 
-uint16_t adcValue[ADC_BUFFERSIZE];
-uint16_t clean_adc;
-float pwm_freq;
-const float TO_VOLTS = 2.4242*0.00322; // 2.4242=(8V/3.3V) 0.00322=(3.3V/1024(10bits))
-uint16_t pwm_counter;
+static pitch_cal_t pitch_cal[NUM_OSC] = {
+    {(int32_t)RAW16_AT_0V, (int32_t)(65536.0 * 65536.0 / RAW16_PER_V)},
+    {(int32_t)RAW16_AT_0V, (int32_t)(65536.0 * 65536.0 / RAW16_PER_V)},
+};
 
-void RCC_SystemClock_Config(void);
-void GPIO_Output_Config(void);
-void ADC_Config(void);
-void TIM_Config(void);
-void Error_Handler(void);
+/* DAC code = CHARGE_K / period: full scale at the top of the range */
+static uint32_t charge_k;
 
+/* State shared between the control interrupt and the main loop */
+static pitch_q16_t pitch_state[NUM_OSC];
+static volatile uint16_t charge_code[NUM_OSC];
+static volatile uint32_t dac_pending;
+static volatile uint16_t last_raw[CV_COUNT];
+static volatile uint32_t control_cycles, control_count;
 
-// Quick and dirty delay
-static void delay (unsigned int time) {
-    for (unsigned int i = 0; i < time; i++)
-        for (volatile unsigned int j = 0; j < 2000; j++);
-}
-
-/**
-  * @brief  System clock configuration:
-  *             System clock source = PLL (HSE)
-  *             SYSCLK(Hz)          = 72000000
-  *             HCLK(Hz)            = 72000000
-  *             AHB prescaler       = 1
-  *             APB1 prescaler      = 2
-  *             APB2 prescaler      = 1
-  *             HSE frequency(Hz)   = 8000000
-  *             HSE PREDIV1         = 1
-  *             PLLMUL              = 9
-  *             Flash latency(WS)   = 2
-  * @param  None
-  * @retval None
-  */
-void RCC_SystemClock_Config(void)
+static uint32_t knob_to_duty(uint16_t raw16)
 {
-	RCC_ClkInitTypeDef rccClkInit;
-	RCC_OscInitTypeDef rccOscInit;
-
-	/*## STEP 1: Configure HSE and PLL #######################################*/
-	rccOscInit.OscillatorType = RCC_OSCILLATORTYPE_HSE;
-	rccOscInit.HSEState       = RCC_HSE_ON;
-	rccOscInit.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
-	rccOscInit.PLL.PLLState   = RCC_PLL_ON;
-	rccOscInit.PLL.PLLSource  = RCC_PLLSOURCE_HSE;
-	rccOscInit.PLL.PLLMUL     = RCC_PLL_MUL9;
-	if (HAL_RCC_OscConfig(&rccOscInit) != HAL_OK)
-	{
-		Error_Handler();
-	}
-
-	/*## STEP 2: Configure SYSCLK, HCLK, PCLK1, and PCLK2 ####################*/
-	rccClkInit.ClockType      = (RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_HCLK |
-			RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2);
-	rccClkInit.SYSCLKSource   = RCC_SYSCLKSOURCE_PLLCLK;
-	rccClkInit.AHBCLKDivider  = RCC_SYSCLK_DIV1;
-	rccClkInit.APB2CLKDivider = RCC_HCLK_DIV1;
-	rccClkInit.APB1CLKDivider = RCC_HCLK_DIV2;
-	if (HAL_RCC_ClockConfig(&rccClkInit, FLASH_LATENCY_2) != HAL_OK)
-	{
-		Error_Handler();
-	}
+    return PW_MIN_DUTY + (uint32_t)(((uint64_t)raw16 * (PW_MAX_DUTY - PW_MIN_DUTY)) >> 16);
 }
 
-/**
-  * @brief  GPIO configuration:
-  *             GPIO  = GPIOB
-  *             Pin   = PB6, PB7, PB8, PB9
-  *             Mode  = Output push-pull
-  *             Speed = Low
-  * @param  None
-  * @retval None
-  */
-void GPIO_Output_Config(void)
+void cv_frame_ready(const uint16_t raw16[CV_COUNT])
 {
-	GPIO_InitTypeDef gpioInit;
+    uint32_t start = board_cycles();
+    dco_t *const dcos[NUM_OSC] = {&dco1, &dco2};
 
-	/*## STEP 1: Configure RCC peripheral ####################################*/
-	__HAL_RCC_GPIOB_CLK_ENABLE();
+    for (int i = 0; i < NUM_OSC; i++) {
+        uint16_t cv_raw = raw16[CV_PITCH1];
+        if (HW_HAS_PITCH2_CV && i == 1)
+            cv_raw = raw16[CV_PITCH2];
 
-	/*## STEP 2: Configure GPIO ##############################################*/
-	gpioInit.Pin   = GPIO_PIN_6 | GPIO_PIN_7 | GPIO_PIN_8 | GPIO_PIN_9;
-	gpioInit.Mode  = GPIO_MODE_OUTPUT_PP;
-	gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
-	HAL_GPIO_Init(GPIOB, &gpioInit);
+        pitch_q16_t p = PITCH_AT_0V + pitch_from_cv(cv_raw, &pitch_cal[i]);
+        if (HW_HAS_TUNE_KNOBS)
+            p += ((int32_t)raw16[CV_TUNE1 + i] - 32768) * (2 * TUNE_RANGE_OCT);
+
+        p = pitch_smooth(&pitch_state[i], p, PITCH_CENTS(PITCH_JUMP_CENTS),
+                         PITCH_SMOOTH_SHIFT);
+
+        uint32_t duty = DCO_DUTY_50;
+        if (HW_HAS_PW_KNOBS)
+            duty = knob_to_duty(raw16[CV_PW_KNOB1 + i]);
+        /* PW CV inputs: Phase 2 */
+
+        uint32_t period = pitch_to_period(p);
+        dco_regs_t r;
+        dco_compute(period, duty, RAMP_RESET_NS, &r);
+        dco_apply(dcos[i], &r);
+
+        charge_code[i] = dco_charge_code(dco_regs_period(&r), charge_k, DAC_MAX_CODE);
+    }
+    dac_pending = 1;
+
+    for (int i = 0; i < CV_COUNT; i++)
+        last_raw[i] = raw16[i];
+    control_cycles = board_cycles() - start;
+    control_count++;
 }
 
-/**
-  * @brief  ADC configuration:
-  *             ADC                   = ADC1
-  *             Data align            = Align right
-  *             Scan mode             = Enable
-  *             Continuous conversion = Enable
-  *             Number of conversion  = 2
-  *             Discontinuous mode    = Disable
-  *             External trigger      = Software start
-  *             Channel               = Channel 0, channel 1
-  *             Channel rank          = 1, 2
-  *             Channel sampling time = 239.5 cycle, 239.5 cycle
-  * @param  None
-  * @retval None
-  */
-void ADC_Config(void)
+static void print_osc(int i, const dco_t *d)
 {
-	ADC_ChannelConfTypeDef ADC_ChannelConfStruct;
+    __disable_irq();
+    dco_regs_t r = d->regs;
+    pitch_q16_t p = pitch_state[i];
+    uint16_t code = charge_code[i];
+    __enable_irq();
 
-	/*## STEP 1: Configure ADC ###############################################*/
-	adcHandle.Instance                   = ADC1;
-	adcHandle.Init.DataAlign             = ADC_DATAALIGN_RIGHT;
-	adcHandle.Init.ScanConvMode          = ADC_SCAN_ENABLE;
-	adcHandle.Init.ContinuousConvMode    = DISABLE;
-	adcHandle.Init.NbrOfConversion       = 2;
-	// adcHandle.Init.DiscontinuousConvMode = DISABLE;
-	adcHandle.Init.ExternalTrigConv      = ADC_EXTERNALTRIGCONV_T3_TRGO;
-	if (HAL_ADC_Init(&adcHandle) != HAL_OK)
-	{
-		Error_Handler();
-	}
-	/* Configure ADC channel */
-	ADC_ChannelConfStruct.Channel      = ADC_CHANNEL_0;
-	ADC_ChannelConfStruct.Rank         = ADC_REGULAR_RANK_1;
-	ADC_ChannelConfStruct.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
-	if (HAL_ADC_ConfigChannel(&adcHandle, &ADC_ChannelConfStruct) != HAL_OK)
-	{
-		Error_Handler();
-	}
-	ADC_ChannelConfStruct.Channel      = ADC_CHANNEL_1;
-	ADC_ChannelConfStruct.Rank         = ADC_REGULAR_RANK_2;
-	ADC_ChannelConfStruct.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
-	if (HAL_ADC_ConfigChannel(&adcHandle, &ADC_ChannelConfStruct) != HAL_OK)
-	{
-		Error_Handler();
-	}
+    uint32_t period = dco_regs_period(&r);
+    uint32_t centi_hz = (uint32_t)((PITCH_TIMER_HZ * 100ull + period / 2) / period);
 
-	/*## STEP 2: Start ADC ###################################################*/
-	if (HAL_ADC_Start_DMA(&adcHandle, (uint32_t*)adcValue, ADC_BUFFERSIZE)
-			!= HAL_OK)
-	{
-		Error_Handler();
-	}
+    debug_str(" | osc");
+    debug_u32(i + 1);
+    debug_str(" oct ");
+    debug_fixed((int32_t)(((int64_t)p * 1000) >> 16), 3);
+    debug_str(" f ");
+    debug_fixed((int32_t)centi_hz, 2);
+    debug_str("Hz psc ");
+    debug_u32(r.psc);
+    debug_str(" arr ");
+    debug_u32(r.arr);
+    debug_str(" dac ");
+    debug_u32(code);
 }
 
-
-/**
-  * @brief  TIM configuration:
-  *             TIM                = TIM4
-  *             Prescaler          = 18
-  *             Counter mode       = Up
-  *             Period             = 1024
-  *             Clock division     = 0
-  *             Repetition counter = 0
-  * @param  None
-  * @retval None
-  */
-void TIM_Config(void)
+int main(void)
 {
-	TIM_OC_InitTypeDef timOcInitStruct;
+    board_init();
+    debug_init();
+    debug_str("\nvco phase 0\n");
 
-	/*## STEP 1: Configure TIM ###############################################*/
-	/* Configure TIM base */
-	timHandle.Instance               = TIM4;
-	/* TIM4CLK = CK_INT = 72 MHz
-	 * Prescaler = 72
-	 * CK_PSC = CK_CNT = clock counter = 72 MHz/72 = 1 MHz (1us) */
-	timHandle.Init.Prescaler         = 72 - 1;
-	timHandle.Init.CounterMode       = TIM_COUNTERMODE_UP;
-	/* ARR = counter overflow = period = 1024 count
-	 * PWM signal period = 1us * 1024 = 1024us (97.65 Hz) */
-	timHandle.Init.Period            = 1024 - 1;
-	timHandle.Init.ClockDivision     = 0;
-	timHandle.Init.RepetitionCounter = 0;
-	timHandle.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
-	if (HAL_TIM_Base_Init(&timHandle) != HAL_OK)
-	{
-		Error_Handler();
-	}
-	/* Configure TIM PWM */
-	timOcInitStruct.OCMode     = TIM_OCMODE_PWM1;
-	timOcInitStruct.OCPolarity = TIM_OCPOLARITY_HIGH;
-	timOcInitStruct.OCFastMode = TIM_OCFAST_ENABLE;
-	if (HAL_TIM_OC_ConfigChannel(&timHandle, &timOcInitStruct, TIM_CHANNEL_3)
-			!= HAL_OK)
-	{
-		Error_Handler();
-	}
+    charge_k = DAC_MAX_CODE * pitch_to_period(PITCH_MAX);
 
-	/*## STEP 2: Start TIM ###################################################*/
-	if (HAL_TIM_PWM_Start(&timHandle, TIM_CHANNEL_3) != HAL_OK)
-	{
-		Error_Handler();
-	}
+    dco_init();
 
+    if (HW_HAS_MCP4728) {
+        i2c_init();
+        if (mcp4728_init() != I2C_OK)
+            debug_str("MCP4728 not responding\n");
+    }
 
-	TIM_MasterConfigTypeDef timMasterConfig;
+    cv_init();
 
-	/*## STEP 1: Configure TIM ###############################################*/
-	/* Configure TIM base */
-	timAdcHandle.Instance               = TIM3;
-	/* TIM1CLK = CK_INT = 72 MHz
-	 * Prescaler = 18
-	 * CK_PSC = CK_CNT = clock counter = 72 MHz/18 = 4 MHz (0.25us) */
-	timAdcHandle.Init.Prescaler         = 18 - 1;
-	timAdcHandle.Init.CounterMode       = TIM_COUNTERMODE_UP;
-	/* ARR = counter overflow = period = 1000 count
-	 * TIM interrupt period = 0.25us * 1000 = 0.25ms */
-	timAdcHandle.Init.Period            = 1000 - 1;
-	timAdcHandle.Init.ClockDivision     = 0;
-	timAdcHandle.Init.RepetitionCounter = 0;
-	if (HAL_TIM_Base_Init(&timAdcHandle) != HAL_OK)
-	{
-		Error_Handler();
-	}
-	/* Configure TIM master TRGO */
-	timMasterConfig.MasterOutputTrigger = TIM_TRGO_UPDATE;
-	timMasterConfig.MasterSlaveMode     = TIM_MASTERSLAVEMODE_DISABLE;
-	if (HAL_TIMEx_MasterConfigSynchronization(&timAdcHandle, &timMasterConfig)
-			!= HAL_OK)
-	{
-		Error_Handler();
-	}
+    uint32_t next_print = HAL_GetTick();
+    for (;;) {
+        if (HW_HAS_MCP4728 && dac_pending) {
+            uint16_t codes[4] = {0};
+            __disable_irq();
+            codes[DAC_CH_CHARGE1] = charge_code[0];
+            codes[DAC_CH_CHARGE2] = charge_code[1];
+            dac_pending = 0;
+            __enable_irq();
+            mcp4728_write_all(codes);
+        }
 
-	/*## STEP 2: Start TIM ###################################################*/
-	if (HAL_TIM_Base_Start(&timAdcHandle) != HAL_OK)
-	{
-		Error_Handler();
-	}
+        if ((int32_t)(HAL_GetTick() - next_print) >= 0) {
+            next_print += DEBUG_PRINT_MS;
+            board_led((control_count / CONTROL_HZ) & 1);   /* 0.5 Hz blink = loop alive */
 
-}
-
-/**
- * @brief  ADC MSP configuration callback.
- * @param  None
- * @retval None
- */
-void HAL_ADC_MspInit(ADC_HandleTypeDef* hadc)
-{
-	RCC_PeriphCLKInitTypeDef rccPeriphCLKInit;
-	GPIO_InitTypeDef gpioInit;
-	static DMA_HandleTypeDef dmaHandle;
-
-	/*## STEP 1: Configure RCC peripheral ####################################*/
-	/* Configure ADC clock prescaler */
-	__HAL_RCC_ADC1_CLK_ENABLE();
-	rccPeriphCLKInit.PeriphClockSelection = RCC_PERIPHCLK_ADC;
-	rccPeriphCLKInit.AdcClockSelection    = RCC_ADCPCLK2_DIV6;
-	HAL_RCCEx_PeriphCLKConfig(&rccPeriphCLKInit);
-	/* Configure RCC for GPIO */
-	__HAL_RCC_GPIOA_CLK_ENABLE();
-	/* Configure RCC for DMA */
-	__HAL_RCC_DMA1_CLK_ENABLE();
-
-	/*## STEP 2: Configure GPIO ##############################################*/
-	/* Configure PA0 and PA1 for ADC input */
-	gpioInit.Pin  = GPIO_PIN_0 | GPIO_PIN_1;
-	gpioInit.Mode = GPIO_MODE_ANALOG;
-	gpioInit.Pull = GPIO_NOPULL;
-	HAL_GPIO_Init(GPIOA, &gpioInit);
-
-	/*## STEP 3: Configure DMA ###############################################*/
-	dmaHandle.Instance                 = DMA1_Channel1;
-	dmaHandle.Init.Direction           = DMA_PERIPH_TO_MEMORY;
-	dmaHandle.Init.PeriphInc           = DMA_PINC_DISABLE;
-	dmaHandle.Init.MemInc              = DMA_MINC_ENABLE;
-	dmaHandle.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD;
-	dmaHandle.Init.MemDataAlignment    = DMA_MDATAALIGN_HALFWORD;
-	dmaHandle.Init.Mode                = DMA_CIRCULAR;
-	dmaHandle.Init.Priority            = DMA_PRIORITY_HIGH;
-	HAL_DMA_Init(&dmaHandle);
-	__HAL_LINKDMA(hadc, DMA_Handle, dmaHandle);
-
-	/*## STEP 4: Configure NVIC ##############################################*/
-	HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 0, 0);
-	HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
-}
-
-
-/**
-  * @brief  TIM MSP configuration callback.
-  * @param  None
-  * @retval None
-  */
-void HAL_TIM_Base_MspInit(TIM_HandleTypeDef *htim)
-{
-	GPIO_InitTypeDef gpioInit;
-
-	/*## STEP 1: Configure RCC peripheral ####################################*/
-	__HAL_RCC_TIM4_CLK_ENABLE();
-	__HAL_RCC_TIM3_CLK_ENABLE();
-	__HAL_RCC_GPIOB_CLK_ENABLE();
-
-	/*## STEP 2: Configure GPIO ##############################################*/
-	/* Configure PB8 for TIM4 CH3 output */
-	gpioInit.Pin   = GPIO_PIN_8;
-	gpioInit.Mode  = GPIO_MODE_AF_PP;
-	gpioInit.Speed = GPIO_SPEED_FREQ_HIGH;
-	HAL_GPIO_Init(GPIOB, &gpioInit);
-}
-
-/**
-  * @brief  Conversion complete callback in non blocking mode.
-  * @param  hadc: ADC handle
-  * @retval None
-  */
-void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
-{
-	if (adcValue[0] > 2047)
-	{
-		/* Turn yellow LED on */
-		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
-	}
-	else
-	{
-		/* Turn yellow LED off */
-		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
-	}
-
-	/*
-	// Test to check ADC Timer trigger frequency, the GPIOB_9 should have a frequency of
-	// (ADC Timer)/2 -> 4kHz/2 = 2kHz
-	GPIO_PinState gpio_9_state = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9);
-
-	if (gpio_9_state == GPIO_PIN_SET)
-	{
-		// Turn green LED on 
-		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
-	}
-	else
-	{
-		// Turn green LED off
-		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
-	}
-
-	*/
-	clean_adc = adcValue[0] >> 2;
-	pwm_freq = 27.5*pow(2.0, TO_VOLTS*double(clean_adc));
-	pwm_counter = int(1000000/pwm_freq);
-
-
-	__HAL_TIM_SET_AUTORELOAD(&timHandle, pwm_counter);
-	__HAL_TIM_SET_COMPARE(&timHandle, TIM_CHANNEL_3, int(pwm_counter/2));
-	
-	/*
-	if (adcValue[0] > 0 && adcValue[0] <= 1023)
-	{
-		__HAL_TIM_SET_AUTORELOAD(&timHandle, 1024);
-		__HAL_TIM_SET_COMPARE(&timHandle, TIM_CHANNEL_3, 1024/2);
-	}
-	else if (adcValue[0] > 1023 && adcValue[0] <= 2047)
-	{
-		__HAL_TIM_SET_AUTORELOAD(&timHandle, 2048);
-		__HAL_TIM_SET_COMPARE(&timHandle, TIM_CHANNEL_3, 2048/2);
-	}
-	else if (adcValue[0] > 2047 && adcValue[0] <= 3071)
-	{
-		__HAL_TIM_SET_AUTORELOAD(&timHandle, 3072);
-		__HAL_TIM_SET_COMPARE(&timHandle, TIM_CHANNEL_3, 3072/2);
-	}
-	else
-	{
-		__HAL_TIM_SET_AUTORELOAD(&timHandle, 4096);
-		__HAL_TIM_SET_COMPARE(&timHandle, TIM_CHANNEL_3, 4096/2);
-	}
-	*/
-}
-
-
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @param  None
-  * @retval None
-  */
-void Error_Handler(void)
-{
-	/* Turn red LED on */
-	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET);
-	while (1);
-}
-
-int main (void) {
-
-    /*## HAL initialization ##################################################*/
-	HAL_Init();
-
-	/*## System clocks initialization ########################################*/
-	/* Set the SYSCLK at maximum frequency (72 MHz) */
-	RCC_SystemClock_Config();
-
-	/*## GPIO initialization #################################################*/
-	GPIO_Output_Config();
-
-	/*## TIM initialization #################################################*/
-	TIM_Config();
-
-	/*## ADC initialization ##################################################*/
-	ADC_Config();
-
-	/*## Main loop ###########################################################*/
-	while (1);
-
-    // Turn on the GPIOC peripheral
-    //RCC->APB2ENR |= RCC_APB2ENR_IOPBEN;
-
-    // Put pin 13 in general purpose push-pull mode
-    //GPIOB->CRL &= ~(GPIO_CRL_CNF2);
-    // Set the output mode to max. 2MHz
-    //GPIOB->CRL |= GPIO_CRL_MODE2_1;
-
-    //while (1) {
-        // Reset the state of pin 13 to output low
-    //    GPIOB->BSRR = GPIO_BSRR_BR2;
-
-    //    delay(100);
-
-        // Set the state of pin 13 to output high
-    //    GPIOB->BSRR = GPIO_BSRR_BS2;
-
-    //    delay(100);
-    //}
-
-    // Return 0 to satisfy compiler
-    //return 0;
+            debug_str("cv1 ");
+            debug_u32(last_raw[CV_PITCH1]);
+            print_osc(0, &dco1);
+            print_osc(1, &dco2);
+            debug_str(" | ctrl ");
+            debug_u32(control_cycles / 72);
+            debug_str("us i2c err ");
+            debug_u32(i2c_error_count);
+            debug_str("\n");
+        }
+    }
 }

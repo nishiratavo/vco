@@ -1,0 +1,163 @@
+/*
+ * Host tests for the pure pitch/timer math. Run with:  make test
+ */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "dco_math.h"
+#include "pitch.h"
+
+static int failures;
+
+#define CHECK(cond, ...)                                     \
+    do {                                                     \
+        if (!(cond)) {                                       \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);      \
+            printf(__VA_ARGS__);                             \
+            printf("\n");                                    \
+            failures++;                                      \
+        }                                                    \
+    } while (0)
+
+static double cents(double a, double b) { return 1200.0 * log2(a / b); }
+
+static double ideal_period(pitch_q16_t p)
+{
+    double hz = PITCH_REF_HZ * pow(2.0, p / 65536.0);
+    return PITCH_TIMER_HZ / hz;
+}
+
+static void test_exp2(void)
+{
+    double worst = 0;
+    for (uint32_t f = 0; f < 65536; f++) {
+        double got = pitch_exp2_neg_q31(f) / 2147483648.0;
+        double want = pow(2.0, -(double)f / 65536.0);
+        double err = fabs(cents(got, want));
+        if (err > worst)
+            worst = err;
+    }
+    printf("exp2 interpolation: worst error %.5f cents\n", worst);
+    CHECK(worst < 0.005, "exp2 error %.5f cents", worst);
+}
+
+static void test_period(void)
+{
+    double worst_rel = 0;
+    uint32_t prev = UINT32_MAX;
+    for (pitch_q16_t p = PITCH_MIN; p <= PITCH_MAX; p += 7) {
+        uint32_t got = pitch_to_period(p);
+        double want = ideal_period(p);
+        /* rounding to a whole count is allowed on top of the math error */
+        double excess = fabs(got - want) - 0.5;
+        double rel = excess > 0 ? excess / want : 0;
+        if (rel > worst_rel)
+            worst_rel = rel;
+        CHECK(got <= prev, "period not monotonic at pitch %d", p);
+        prev = got;
+    }
+    printf("pitch_to_period: worst error beyond rounding %.6f cents\n",
+           worst_rel * 1731.2);
+    CHECK(worst_rel * 1731.2 < 0.005, "period error too large");
+
+    CHECK(pitch_to_period(-100000) == pitch_to_period(PITCH_MIN), "low clamp");
+    CHECK(pitch_to_period(PITCH_MAX + 100000) == pitch_to_period(PITCH_MAX), "high clamp");
+
+    /* A4 = 440 Hz is 4 octaves + 9 semitones above C0 */
+    pitch_q16_t a4 = 4 * PITCH_OCTAVE + PITCH_SEMITONES(9);
+    double hz = (double)PITCH_TIMER_HZ / pitch_to_period(a4);
+    printf("A4 -> %.4f Hz\n", hz);
+    CHECK(fabs(cents(hz, 440.0)) < 0.01, "A4 is %.4f Hz", hz);
+}
+
+static void test_dco_regs(void)
+{
+    double worst = 0, worst_hz = 0;
+    for (pitch_q16_t p = PITCH_MIN; p <= PITCH_MAX; p += 13) {
+        uint32_t period = pitch_to_period(p);
+        dco_regs_t r;
+        dco_compute(period, DCO_DUTY_50, 1500, &r);
+        uint32_t actual = dco_regs_period(&r);
+        double err = fabs(cents((double)actual, ideal_period(p)));
+        if (err > worst) {
+            worst = err;
+            worst_hz = PITCH_TIMER_HZ / ideal_period(p);
+        }
+        CHECK(r.ccr_reset >= 1 && r.ccr_reset <= (r.arr + 1u) / 4 + 1,
+              "reset width %u for arr %u", r.ccr_reset, r.arr);
+        CHECK(r.ccr_pulse >= 1 && r.ccr_pulse <= r.arr, "pulse %u arr %u",
+              r.ccr_pulse, r.arr);
+        /* reset pulse is about 1.5 us when the period allows it */
+        double reset_us = (r.psc + 1.0) * r.ccr_reset / 72.0;
+        if (period > 72 * 20)
+            CHECK(reset_us >= 1.5 && reset_us < 1.5 + (r.psc + 1.0) / 72.0,
+                  "reset %.3f us at period %u", reset_us, period);
+    }
+    printf("timer registers: worst total pitch error %.4f cents (at %.1f Hz)\n",
+           worst, worst_hz);
+    CHECK(worst < 0.3, "timer pitch error %.4f cents", worst);
+
+    /* duty cycle */
+    dco_regs_t r;
+    dco_compute(72000, DCO_DUTY_50, 1500, &r);
+    CHECK(r.psc == 1 && r.arr == 35999 && r.ccr_pulse == 18000,
+          "1 kHz: psc %u arr %u pulse %u", r.psc, r.arr, r.ccr_pulse);
+    dco_compute(72000, 0, 1500, &r);
+    CHECK(r.ccr_pulse == 1, "duty 0 clamps to 1 tick");
+    dco_compute(72000, 65535, 1500, &r);
+    CHECK(r.ccr_pulse == r.arr, "duty max keeps one tick low");
+}
+
+static void test_cv(void)
+{
+    /* inverting front-end: 1 V -> 50000, 3 V -> 34000 (raw16) */
+    pitch_cal_t cal;
+    CHECK(pitch_cal_from_two_points(50000, 34000, 8000, 30000, &cal), "cal accepted");
+    pitch_q16_t p1 = pitch_from_cv(50000, &cal);
+    pitch_q16_t p3 = pitch_from_cv(34000, &cal);
+    pitch_q16_t p0 = pitch_from_cv(58000, &cal);
+    printf("cal: offset %d gain %d -> 0V %.4f, 1V %.4f, 3V %.4f oct\n", cal.offset,
+           cal.gain, p0 / 65536.0, p1 / 65536.0, p3 / 65536.0);
+    CHECK(abs(p1 - PITCH_OCTAVE) <= 2, "1 V -> %d", p1);
+    CHECK(abs(p3 - 3 * PITCH_OCTAVE) <= 2, "3 V -> %d", p3);
+    CHECK(abs(p0) <= 2, "0 V -> %d", p0);
+
+    pitch_cal_t untouched = cal;
+    CHECK(!pitch_cal_from_two_points(50000, 49000, 8000, 30000, &cal), "bad cal rejected");
+    CHECK(cal.offset == untouched.offset && cal.gain == untouched.gain, "cal kept");
+
+    /* smoothing: small moves are filtered, big moves jump */
+    pitch_q16_t s = 0;
+    pitch_smooth(&s, PITCH_CENTS(10), PITCH_CENTS(50), 2);
+    CHECK(s > 0 && s < PITCH_CENTS(10), "small move is smoothed (%d)", s);
+    pitch_smooth(&s, PITCH_OCTAVE, PITCH_CENTS(50), 2);
+    CHECK(s == PITCH_OCTAVE, "big move jumps");
+}
+
+static void test_charge(void)
+{
+    /* charge code proportional to frequency: one octave up doubles it */
+    uint32_t pmax = pitch_to_period(PITCH_MAX);
+    uint32_t k = 4095u * pmax;
+    uint16_t top = dco_charge_code(pmax, k, 4095);
+    uint16_t oct_down = dco_charge_code(pitch_to_period(PITCH_MAX - PITCH_OCTAVE), k, 4095);
+    CHECK(top == 4095, "top %u", top);
+    CHECK(abs(oct_down - 2048) <= 1, "octave down %u", oct_down);
+    CHECK(dco_charge_code(pmax / 2, k, 4095) == 4095, "clamped");
+}
+
+int main(void)
+{
+    test_exp2();
+    test_period();
+    test_dco_regs();
+    test_cv();
+    test_charge();
+    if (failures) {
+        printf("%d check(s) FAILED\n", failures);
+        return 1;
+    }
+    printf("all tests passed\n");
+    return 0;
+}

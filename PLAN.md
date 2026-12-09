@@ -1,0 +1,177 @@
+# Plan: Juno-style dual DCO on an STM32F103
+
+## Concept
+
+Each oscillator follows the Juno-106 DCO, as explained in
+[The design of the Juno DCO](https://blog.thea.codes/the-design-of-the-juno-dco/) and built in
+[Castor & Pollux](https://github.com/wntrblm/Castor_and_Pollux) (C&P):
+
+- A **timer** sets the pitch. At the start of each period it outputs a short pulse that discharges
+  the integrator capacitor (ramp reset).
+- An **op-amp integrator** charges that capacitor from a **charge voltage**. For the ramp amplitude
+  to stay constant, the charge voltage must be proportional to the frequency
+  (amplitude = V_charge / (R·C·f)). An **MCP4728** DAC provides it.
+- The **pulse wave** and the **sub-oscillator** come straight from the same timer, as more channels.
+  This replaces the Juno's comparator and its 4013 flip-flop.
+
+```
+                      ┌─ CH: reset pulse (1.5 µs) ──► discharge switch ─┐
+Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)              ▼
+ knobs  ─►      (LUT, cal)       ├─ CH: PWM, CCR = duty·N ──► PULSE    integrator ──► SAW
+                    │            └─ CH: toggle at CNT=0 ────► SUB (f/2)  ▲
+                    └─► charge code ∝ f ─► MCP4728 (I2C) ───(R)──────────┘
+```
+
+## Hardware decisions
+
+| Item | Choice | Why |
+|---|---|---|
+| MCU | WeAct Blue Pill v1.1 (STM32F103C8, 72 MHz) | Board on hand. Check whether it is C8 (64 KB) or CB (128 KB); that decides where the calibration flash page goes. |
+| Oscillators | Two: OSC1 on TIM1, OSC2 on TIM4 | Both timers count at 72 MHz. TIM4 can be hard-synced to TIM1 internally (ITR0, slave reset mode). |
+| Charge DAC | MCP4728: channel A = OSC1, B = OSC2, C/D spare | On hand, and also used by C&P. 12-bit: the bottom octaves get few DAC steps (see risks). |
+| CV front-end | MCP6004 on a filtered 3.3 V analog rail | Rail-to-rail, so the ADC is never overdriven. Same part as C&P. |
+| Output stages | TL072/TL074 on ±12 V | Needed to reach ±5 V. **To buy.** |
+| Ramp core (breadboard) | MCP6004 on 5 V, or TL07x | Decide in Phase 3. |
+
+### Eurorack conventions to target
+
+| Signal | Value |
+|---|---|
+| Power | ±12 V (don't rely on +5 V) |
+| Audio outputs | 10 Vpp (±5 V), through about 1 kΩ |
+| Pitch | 1 V/oct |
+| Modulation CV | ±5 V (LFOs), 0..8 V (envelopes) |
+| Gates/sync | 0/+5 V; treat above ~1.5–2.5 V as high |
+| Input impedance | 100 kΩ |
+| Protection | Every input must survive ±12 V |
+
+### Pitch input: how others do it
+
+**Castor & Pollux** (`hardware/mainboard/analogins.kicad_sch`, `firmware/src/gem_oscillator.c`):
+- An MCP6004 inverting stage on a separate +3.3VA rail.
+- 100 kΩ input resistors with 162 kΩ / 196 kΩ and 48.7 kΩ / 61.9 kΩ networks.
+- A 2.2 nF capacitor gives a low-pass corner around 1.1–1.5 kHz.
+- A TVS/ESD diode on each jack.
+- Nominal ranges are **0..5 V and 0..6 V** (the user guide gives 0..6 V for pitch). The ADC reading
+  is inverted, about 3.2 V down to 0.05 V.
+- Firmware: the 12-bit SAMD21 ADC with gain/offset error correction calibrated at the factory,
+  cv_min/cv_max settings, a knob range of ±1 octave (configurable), and "0 V means unpatched"
+  detection.
+
+**Mutable Instruments** (`plaits/settings.cc`, `plaits/ui.cc`, `braids/settings.h`, `elements/cv_scaler.cc`):
+- Also an inverting front-end: every V/OCT scale factor is negative.
+- **Two-point calibration**: Plaits uses 1 V and 3 V, Braids uses C2/C4. It is checked against a
+  plausibility window and stored in flash.
+- Plaits reads a 16-bit SDADC over a span of about 10 V (roughly −3..+7 V, from its default
+  calibration constants).
+- **Pitch smoothing**: Plaits applies a one-pole filter to the note, and Elements jumps straight to
+  the new pitch when the change is more than a quarter-tone.
+
+**Our choice:**
+- An inverting MCP6004 stage, like both.
+- **−1 V..+7 V (8 octaves)**, mapped to about 3.25..0.05 V (gain −0.4, offset from a VDDA-derived
+  reference). That is about 2.3 cents per raw ADC step, and well under 1 cent after 8× oversampling.
+  C&P picks a narrower range to suit its 12-bit ADC, while Mutable can cover 10 V because its ADC
+  is 16-bit. Ours sits in between.
+- Two-point calibration (1 V and 3 V) stored in flash.
+- Adaptive smoothing: jump above 50 cents, otherwise a one-pole filter.
+- A ~1 kHz RC in the feedback path and a TVS diode on the jack, like C&P.
+
+### Pin map (`vco/inc/config.h`)
+
+| Function | Pins |
+|---|---|
+| OSC1 (TIM1) | PA8 CH1 reset, PA10 CH3 pulse, PA11 CH4 sub |
+| OSC2 (TIM4) | PB6 CH1 reset, PB7 CH2 pulse, PB8 CH3 sub |
+| ADC1 | PA0 CV1, PA1 CV2, PA2 tune1, PA3 tune2, PA4 PW knob1, PA5 PW knob2, PA6 PW CV1, PA7 PW CV2, PB0 saw1 feedback, PB1 saw2 feedback |
+| I2C2 (MCP4728) | PB10 SCL, PB11 SDA, PB12 LDAC |
+| Debug | PA9 USART1 TX, 115200 8N1 |
+| LED | PC13 |
+| SWD | PA13, PA14 (JTAG pins PA15/PB3/PB4 freed) |
+
+TIM1 uses CH1/CH3/CH4 (not CH2) so that PA9 stays free for the debug UART. All 10 ADC channels of the
+48-pin package are used; adding more controls needs a CD4051 multiplexer.
+
+## Key numbers
+
+- **Timer resolution:** a 1-count error equals 1731/N cents, where N = 72 MHz / f. The prescaler is
+  the smallest that keeps ARR within 16 bits. Measured on the host, the worst error is **0.23 cents**,
+  at 19.5 kHz, caused by the whole-count period.
+- **Pitch math:** a 257-entry Q31 table of 2^-x with linear interpolation. Worst interpolation error
+  is 0.0016 cents. No floating point or `pow()` at runtime.
+- **Control loop:** TIM3 triggers an ADC scan of 10 channels at 16 kHz (each scan takes 34 µs).
+  Averaging 8 scans gives a **2 kHz** update rate.
+- **Glitch-free updates:** PSC, ARR and the CCRs are preloaded, and UDIS is held while they are
+  written, so every change lands at a period boundary.
+- **MCP4728:** a 4-channel fast write takes about 200 µs at 400 kHz. LDAC latches all channels
+  together.
+
+## Risks and open points
+
+1. **Ramp amplitude in the bottom octaves.** The charge code is proportional to f, so over 8 octaves
+   the bottom octave gets only about 16 codes. Mitigations, in order: per-octave calibration
+   (Phase 4), switching the integrator R for low ranges, or a 16-bit DAC.
+2. **VDDA is the ADC reference.** The 48-pin F103 has no separate VREF+ pin, so tuning drifts with
+   the Blue Pill's regulator. Feed VDDA from a clean supply, or add VREFINT (ADC channel 17) for a
+   ratiometric correction. Build the front-end offset from VDDA so that part of the drift cancels.
+3. **MCP4728 at 5 V needs 3.5 V logic highs.** Pull SDA/SCL up to 5 V; PB10/PB11 are 5 V tolerant.
+   If it runs at 3.3 V, keep gain ×1 (0..2.048 V).
+4. **Shared LDAC.** Both charge voltages change at the control tick, not at each oscillator's own
+   reset. The cost is an amplitude error lasting at most one period after a pitch change.
+5. **F1 I2C errata** (BUSY flag stuck). There is a recovery routine, untested on hardware.
+
+## Phases
+
+### Phase 0: Foundation ✅ (code written, host-tested, not yet run on hardware)
+- [x] Standalone Makefile: C compiled as C, incremental builds, `make test`, `make flash`.
+- [x] Modules:
+  - `pitch` (pure math, host-testable)
+  - `dco_math` (pure math, host-testable)
+  - `dco` (timers)
+  - `cv` (ADC + DMA)
+  - `i2c` (with bus recovery)
+  - `mcp4728`
+  - `debug` (UART)
+  - `board`
+- [x] ADC calibration at boot; full 12-bit range; 8× oversampling.
+- [x] `dco_t` driver for TIM1 and TIM4: per-octave prescaler, preloaded CCRs, reset/pulse/sub outputs.
+- [x] Pitch lookup table, two-point calibration math, adaptive smoothing.
+- [x] Host tests (`make test`).
+- [ ] **On hardware:**
+  - Flash it and check the UART status line.
+  - Use the scope to check PA8/PA10/PA11 and PB6/PB7/PB8 while sweeping a pot on PA0.
+  - Measure the time spent in the control interrupt (it is printed).
+- *Done when:* both oscillators follow PA0 and show no runt pulses on the scope while sweeping.
+
+### Phase 1: Accurate digital pitch
+- Turn on the tune knobs (`HW_HAS_TUNE_KNOBS`) and the CV2 input.
+- A calibration mode (button or UART command) that stores the 1 V / 3 V readings in the last flash
+  page, with a checksum.
+- Optionally, VREFINT correction.
+- *Done when:* with a bench supply, the scope or a tuner shows ±1–2 cents across 8 octaves.
+
+### Phase 2: Timer outputs complete
+- PW knobs and PW CV inputs.
+- Hard sync of OSC2 to OSC1 (TIM4 slave reset from ITR0), and an external sync input.
+- *Done when:* the scope shows all outputs locked together, with no glitches under PWM and sync.
+
+### Phase 3: Ramp core on a breadboard
+- Integrator, plus a reset switch (2N3904, or a DG4xx-type analog switch) driven by the reset output.
+- Feed the charge voltage from a pot first, then from the MCP4728 (`HW_HAS_MCP4728`).
+- *Done when:* the saw stays clean, and its amplitude stays within about ±5% over the range.
+
+### Phase 4: Amplitude tracking and calibration
+- Read the saw peaks on PB0/PB1 through a divider, and auto-calibrate a correction table per
+  octave (C&P keeps a similar ramp table).
+- *Done when:* the amplitude is flat across octaves after calibration, and glides cause no bumps.
+
+### Phase 5: Eurorack I/O
+- Power: ±12 V in, a reverse-protection diode, 5 V and a clean 3.3 VA rail.
+- Pitch and PW inputs (the circuit above), with protection on every jack.
+- Outputs at 10 Vpp through 1 kΩ.
+- Optionally, unpatched-jack detection (C&P uses 0 V detection; Mutable uses a normalization probe).
+- *Done when:* it tracks a sequencer or MIDI-CV to within a few cents over 5+ octaves.
+
+### Phase 6: Extras, then the PCB
+- Glide, a mix output, and an LFO or detune between the oscillators.
+- PCB and panel.
