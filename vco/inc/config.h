@@ -41,7 +41,7 @@
 
 /* Smoothing: jump on changes above 50 cents, else one-pole with 1/4 */
 #define PITCH_JUMP_CENTS   50
-#define PITCH_SMOOTH_SHIFT 2
+#define PITCH_SMOOTH_SHIFT 4   /* ~20 Hz at 2 kHz control rate */
 
 /* ---- Oscillator core ---------------------------------------------------- */
 #define RAMP_RESET_NS      1500     /* discharge pulse width */

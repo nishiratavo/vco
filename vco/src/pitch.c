@@ -57,13 +57,33 @@ int pitch_cal_from_two_points(uint16_t raw_1v, uint16_t raw_3v,
     return 1;
 }
 
-pitch_q16_t pitch_smooth(pitch_q16_t *state, pitch_q16_t target,
+static pitch_q16_t median3(pitch_q16_t a, pitch_q16_t b, pitch_q16_t c)
+{
+    if (a > b) { pitch_q16_t t = a; a = b; b = t; }
+    if (b > c) b = c;
+    return a > b ? a : b;
+}
+
+void pitch_smooth_init(pitch_smooth_t *s, pitch_q16_t initial)
+{
+    s->in[0] = s->in[1] = initial;
+    s->acc = initial * (1 << PITCH_SMOOTH_FRAC);
+}
+
+pitch_q16_t pitch_smooth(pitch_smooth_t *s, pitch_q16_t target,
                          pitch_q16_t jump_threshold, unsigned shift)
 {
-    int32_t diff = target - *state;
-    if (diff > jump_threshold || diff < -jump_threshold)
-        *state = target;
+    /* median of the last 3 inputs: a single bad frame never gets through */
+    pitch_q16_t m = median3(s->in[0], s->in[1], target);
+    s->in[0] = s->in[1];
+    s->in[1] = target;
+
+    int32_t x = m * (1 << PITCH_SMOOTH_FRAC);
+    int32_t diff = x - s->acc;
+    int32_t thr = jump_threshold * (1 << PITCH_SMOOTH_FRAC);
+    if (diff > thr || diff < -thr)
+        s->acc = x;                     /* new note: no glide */
     else
-        *state += diff / (1 << shift);
-    return *state;
+        s->acc += diff >> shift;        /* extra fraction bits: no dead band */
+    return (s->acc + (1 << (PITCH_SMOOTH_FRAC - 1))) >> PITCH_SMOOTH_FRAC;
 }

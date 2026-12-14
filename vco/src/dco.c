@@ -64,7 +64,7 @@ void dco_init(void)
 
     GPIO_InitTypeDef g = {0};
     g.Mode = GPIO_MODE_AF_PP;
-    g.Speed = GPIO_SPEED_FREQ_HIGH;
+    g.Speed = GPIO_SPEED_FREQ_LOW;   /* 2 MHz edges: plenty for audio, less noise */
     g.Pin = GPIO_PIN_8 | GPIO_PIN_10 | GPIO_PIN_11;
     HAL_GPIO_Init(GPIOA, &g);
     g.Pin = GPIO_PIN_6 | GPIO_PIN_7 | GPIO_PIN_8;

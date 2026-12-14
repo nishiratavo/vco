@@ -8,6 +8,8 @@
 #include "dco_math.h"
 #include "pitch.h"
 
+#define PITCH_SMOOTH_SHIFT_TEST 4   /* keep in sync with config.h */
+
 static int failures;
 
 #define CHECK(cond, ...)                                     \
@@ -127,12 +129,48 @@ static void test_cv(void)
     CHECK(!pitch_cal_from_two_points(50000, 49000, 8000, 30000, &cal), "bad cal rejected");
     CHECK(cal.offset == untouched.offset && cal.gain == untouched.gain, "cal kept");
 
-    /* smoothing: small moves are filtered, big moves jump */
+    /* smoothing: small moves are filtered, big moves jump, spikes rejected */
+    pitch_smooth_t sm;
+    pitch_smooth_init(&sm, 0);
     pitch_q16_t s = 0;
-    pitch_smooth(&s, PITCH_CENTS(10), PITCH_CENTS(50), 2);
+    for (int i = 0; i < 3; i++)
+        s = pitch_smooth(&sm, PITCH_CENTS(10), PITCH_CENTS(50), 4);
     CHECK(s > 0 && s < PITCH_CENTS(10), "small move is smoothed (%d)", s);
-    pitch_smooth(&s, PITCH_OCTAVE, PITCH_CENTS(50), 2);
-    CHECK(s == PITCH_OCTAVE, "big move jumps");
+    for (int i = 0; i < 400; i++)
+        s = pitch_smooth(&sm, PITCH_CENTS(10), PITCH_CENTS(50), 4);
+    CHECK(s == PITCH_CENTS(10), "settles exactly, no dead band (%d)", s);
+
+    s = pitch_smooth(&sm, PITCH_OCTAVE, PITCH_CENTS(50), 4);
+    CHECK(s < PITCH_CENTS(20), "single spike rejected (%d)", s);
+    s = pitch_smooth(&sm, PITCH_CENTS(10), PITCH_CENTS(50), 4);
+    CHECK(s < PITCH_CENTS(20), "still rejected after spike (%d)", s);
+
+    pitch_smooth(&sm, PITCH_OCTAVE, PITCH_CENTS(50), 4);
+    s = pitch_smooth(&sm, PITCH_OCTAVE, PITCH_CENTS(50), 4);
+    CHECK(s == PITCH_OCTAVE, "real note change jumps after 2 frames (%d)", s);
+
+    /* noise reduction: uniform +-5 cents (what the breadboard showed) */
+    for (unsigned sh = 2; sh <= 5; sh++) {
+        pitch_smooth_init(&sm, PITCH_OCTAVE);
+        srand(1);
+        double in_sq = 0, out_sq = 0;
+        int n = 0;
+        for (int i = 0; i < 20000; i++) {
+            pitch_q16_t noise = (rand() % 11 - 5) * PITCH_CENTS(1);
+            s = pitch_smooth(&sm, PITCH_OCTAVE + noise, PITCH_CENTS(50), sh);
+            if (i > 200) {
+                double o = s - PITCH_OCTAVE;
+                in_sq += (double)noise * noise;
+                out_sq += o * o;
+                n++;
+            }
+        }
+        double in_rms = sqrt(in_sq / n) * 1200 / 65536, out_rms = sqrt(out_sq / n) * 1200 / 65536;
+        printf("smoothing shift %u: noise %.2f -> %.2f cents rms%s\n", sh, in_rms, out_rms,
+               sh == PITCH_SMOOTH_SHIFT_TEST ? "  (config)" : "");
+        if (sh == PITCH_SMOOTH_SHIFT_TEST)
+            CHECK(out_rms < 0.25 * in_rms, "noise reduced 4x");
+    }
 }
 
 static void test_charge(void)

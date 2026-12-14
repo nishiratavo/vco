@@ -53,10 +53,20 @@ int pitch_cal_from_two_points(uint16_t raw_1v, uint16_t raw_3v,
                               uint16_t min_span, uint16_t max_span,
                               pitch_cal_t *cal);
 
-/* Adaptive smoothing (like Elements/Plaits): jumps straight to the new pitch
- * when it moves by more than jump_threshold (a new note), otherwise a
- * one-pole low-pass with coefficient 2^-shift to remove ADC jitter. */
-pitch_q16_t pitch_smooth(pitch_q16_t *state, pitch_q16_t target,
+/* Adaptive smoothing (like Elements/Plaits):
+ *  - median of the last 3 inputs rejects single noisy frames (0.5 ms delay)
+ *  - a move bigger than jump_threshold is a new note: jump straight to it
+ *  - otherwise a one-pole low-pass, coefficient 2^-shift, removes ADC jitter.
+ *    At 2 kHz, shift 4 gives a ~20 Hz cutoff (vibrato still passes). */
+#define PITCH_SMOOTH_FRAC 8   /* extra state bits, so tiny steps are not lost */
+
+typedef struct {
+    pitch_q16_t in[2];        /* previous two inputs, for the median */
+    int32_t acc;              /* filtered pitch << PITCH_SMOOTH_FRAC */
+} pitch_smooth_t;
+
+void pitch_smooth_init(pitch_smooth_t *s, pitch_q16_t initial);
+pitch_q16_t pitch_smooth(pitch_smooth_t *s, pitch_q16_t target,
                          pitch_q16_t jump_threshold, unsigned shift);
 
 #endif

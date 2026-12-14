@@ -31,11 +31,13 @@ static pitch_cal_t pitch_cal[NUM_OSC] = {
 static uint32_t charge_k;
 
 /* State shared between the control interrupt and the main loop */
-static pitch_q16_t pitch_state[NUM_OSC];
+static pitch_smooth_t smooth[NUM_OSC];
+static volatile pitch_q16_t pitch_state[NUM_OSC];
 static volatile uint16_t charge_code[NUM_OSC];
 static volatile uint32_t dac_pending;
 static volatile uint16_t last_raw[CV_COUNT];
 static volatile uint32_t control_cycles, control_count;
+static volatile uint16_t cv1_min = 0xFFFF, cv1_max;   /* per print window */
 
 static uint32_t knob_to_duty(uint16_t raw16)
 {
@@ -56,8 +58,9 @@ void cv_frame_ready(const uint16_t raw16[CV_COUNT])
         if (HW_HAS_TUNE_KNOBS)
             p += ((int32_t)raw16[CV_TUNE1 + i] - 32768) * (2 * TUNE_RANGE_OCT);
 
-        p = pitch_smooth(&pitch_state[i], p, PITCH_CENTS(PITCH_JUMP_CENTS),
+        p = pitch_smooth(&smooth[i], p, PITCH_CENTS(PITCH_JUMP_CENTS),
                          PITCH_SMOOTH_SHIFT);
+        pitch_state[i] = p;
 
         uint32_t duty = DCO_DUTY_50;
         if (HW_HAS_PW_KNOBS)
@@ -75,6 +78,8 @@ void cv_frame_ready(const uint16_t raw16[CV_COUNT])
 
     for (int i = 0; i < CV_COUNT; i++)
         last_raw[i] = raw16[i];
+    if (raw16[CV_PITCH1] < cv1_min) cv1_min = raw16[CV_PITCH1];
+    if (raw16[CV_PITCH1] > cv1_max) cv1_max = raw16[CV_PITCH1];
     control_cycles = board_cycles() - start;
     control_count++;
 }
@@ -108,7 +113,7 @@ int main(void)
 {
     board_init();
     debug_init();
-    debug_str("\nvco phase 0\n");
+    debug_str("\nvco phase 1\n");
 
     charge_k = DAC_MAX_CODE * pitch_to_period(PITCH_MAX);
 
@@ -120,6 +125,8 @@ int main(void)
             debug_str("MCP4728 not responding\n");
     }
 
+    for (int i = 0; i < NUM_OSC; i++)
+        pitch_smooth_init(&smooth[i], PITCH_AT_0V);
     cv_init();
 
     uint32_t next_print = HAL_GetTick();
@@ -138,8 +145,15 @@ int main(void)
             next_print += DEBUG_PRINT_MS;
             board_led((control_count / CONTROL_HZ) & 1);   /* 0.5 Hz blink = loop alive */
 
+            __disable_irq();
+            uint16_t lo = cv1_min, hi = cv1_max;
+            cv1_min = 0xFFFF;
+            cv1_max = 0;
+            __enable_irq();
             debug_str("cv1 ");
             debug_u32(last_raw[CV_PITCH1]);
+            debug_str(" pp ");
+            debug_u32(hi >= lo ? hi - lo : 0);
             print_osc(0, &dco1);
             print_osc(1, &dco2);
             debug_str(" | ctrl ");

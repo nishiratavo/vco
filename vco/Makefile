@@ -9,7 +9,7 @@
 # STM32-base-STM32Cube, but compiles C as C (the STM32-base makefile used
 # g++ for everything) and only rebuilds what changed.
 
-DEVICE      = STM32F103x8
+DEVICE      = STM32F103xB
 MAPPED      = STM32F103xB
 BASE        = STM32-base
 CUBE        = STM32-base-STM32Cube
