@@ -122,7 +122,7 @@ TIM1 uses CH1/CH3/CH4 (not CH2) so that PA9 stays free for the debug UART. All 1
 
 ## Phases
 
-### Phase 0: Foundation ✅ (code written, host-tested, not yet run on hardware)
+### Phase 0: Foundation ✅ (done, checked on hardware)
 - [x] Standalone Makefile: C compiled as C, incremental builds, `make test`, `make flash`.
 - [x] Modules:
   - `pitch` (pure math, host-testable)
@@ -137,17 +137,24 @@ TIM1 uses CH1/CH3/CH4 (not CH2) so that PA9 stays free for the debug UART. All 1
 - [x] `dco_t` driver for TIM1 and TIM4: per-octave prescaler, preloaded CCRs, reset/pulse/sub outputs.
 - [x] Pitch lookup table, two-point calibration math, adaptive smoothing.
 - [x] Host tests (`make test`).
-- [ ] **On hardware:**
+- [x] **On hardware:**
   - Flash it and check the UART status line.
   - Use the scope to check PA8/PA10/PA11 and PB6/PB7/PB8 while sweeping a pot on PA0.
-  - Measure the time spent in the control interrupt (it is printed).
+  - Measure the time spent in the control interrupt (it is printed): 11–12 µs.
+  - Result: tracks C2–C10, prescaler switches cleanly. The slow phase drift between the two
+    oscillators came from CV noise, and went away with the stronger smoothing below.
 - *Done when:* both oscillators follow PA0 and show no runt pulses on the scope while sweeping.
 
-### Phase 1: Accurate digital pitch
-- Turn on the tune knobs (`HW_HAS_TUNE_KNOBS`) and the CV2 input.
-- A calibration mode (button or UART command) that stores the 1 V / 3 V readings in the last flash
+### Phase 1: Accurate digital pitch 🟡 (in progress)
+- [x] Median-of-3 spike rejection plus a ~20 Hz one-pole filter (`PITCH_SMOOTH_SHIFT 4`).
+  Measured on the breadboard: ADC noise is ~65 raw16 counts p-p (~4 LSB after 8× averaging);
+  the pitch now holds within ~1.5 cents (was ~6). A 100 nF cap on PA0 only cut it ~13%, so the
+  noise is mostly VDDA/internal: give VDDA its own filtering on the PCB.
+- [x] `pp` (raw CV spread per 200 ms window) on the status line.
+- [ ] Turn on the tune knobs (`HW_HAS_TUNE_KNOBS`) and the CV2 input.
+- [ ] A calibration mode (button or UART command) that stores the 1 V / 3 V readings in the last flash
   page, with a checksum.
-- Optionally, VREFINT correction.
+- [ ] Optionally, VREFINT correction (would show whether the leftover noise is VDDA).
 - *Done when:* with a bench supply, the scope or a tuner shows ±1–2 cents across 8 octaves.
 
 ### Phase 2: Timer outputs complete
