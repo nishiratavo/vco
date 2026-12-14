@@ -8,6 +8,7 @@
  *   main loop: sends the DAC codes over I2C and prints a status line.
  */
 #include "board.h"
+#include "calib.h"
 #include "config.h"
 #include "cv.h"
 #include "dco.h"
@@ -18,14 +19,7 @@
 
 #define NUM_OSC 2
 
-/* raw16 counts per input volt and at 0 V, from the default front-end */
-#define RAW16_PER_V    (CV_ADC_V_PER_V / CV_ADC_VREF * 65536.0)
-#define RAW16_AT_0V    (CV_ADC_V_AT_0V / CV_ADC_VREF * 65536.0)
-
-static pitch_cal_t pitch_cal[NUM_OSC] = {
-    {(int32_t)RAW16_AT_0V, (int32_t)(65536.0 * 65536.0 / RAW16_PER_V)},
-    {(int32_t)RAW16_AT_0V, (int32_t)(65536.0 * 65536.0 / RAW16_PER_V)},
-};
+static settings_t settings;   /* calibration; read by the control interrupt */
 
 /* DAC code = CHARGE_K / period: full scale at the top of the range */
 static uint32_t charge_k;
@@ -54,7 +48,7 @@ void cv_frame_ready(const uint16_t raw16[CV_COUNT])
         if (HW_HAS_PITCH2_CV && i == 1)
             cv_raw = raw16[CV_PITCH2];
 
-        pitch_q16_t p = PITCH_AT_0V + pitch_from_cv(cv_raw, &pitch_cal[i]);
+        pitch_q16_t p = PITCH_AT_0V + pitch_from_cv(cv_raw, &settings.cal[i]);
         if (HW_HAS_TUNE_KNOBS)
             p += ((int32_t)raw16[CV_TUNE1 + i] - 32768) * (2 * TUNE_RANGE_OCT);
 
@@ -75,6 +69,7 @@ void cv_frame_ready(const uint16_t raw16[CV_COUNT])
         charge_code[i] = dco_charge_code(dco_regs_period(&r), charge_k, DAC_MAX_CODE);
     }
     dac_pending = 1;
+    calib_feed(raw16);
 
     for (int i = 0; i < CV_COUNT; i++)
         last_raw[i] = raw16[i];
@@ -109,6 +104,12 @@ static void print_osc(int i, const dco_t *d)
     debug_u32(code);
 }
 
+static void print_help(void)
+{
+    debug_str("keys: c calibrate  i show calibration  d erase calibration  "
+              "p pause/resume status  h help\n");
+}
+
 int main(void)
 {
     board_init();
@@ -125,12 +126,36 @@ int main(void)
             debug_str("MCP4728 not responding\n");
     }
 
+    calib_load(&settings);
     for (int i = 0; i < NUM_OSC; i++)
         pitch_smooth_init(&smooth[i], PITCH_AT_0V);
     cv_init();
 
+    print_help();
+
+    int status_on = 1;
     uint32_t next_print = HAL_GetTick();
     for (;;) {
+        int c = debug_getc();
+        if (calib_active()) {
+            calib_poll(c, &settings);
+            c = -1;
+        }
+        switch (c) {
+        case 'c': calib_start(); break;
+        case 'i': calib_print(&settings); break;
+        case 'p': status_on = !status_on; break;
+        case 'd':
+            __disable_irq();
+            calib_defaults(&settings);
+            __enable_irq();
+            debug_str(settings_erase() ? "stored calibration erased, using defaults\n"
+                                       : "FLASH ERASE FAILED\n");
+            break;
+        case 'h': case '?': print_help(); break;
+        default: break;
+        }
+
         if (HW_HAS_MCP4728 && dac_pending) {
             uint16_t codes[4] = {0};
             __disable_irq();
@@ -144,12 +169,15 @@ int main(void)
         if ((int32_t)(HAL_GetTick() - next_print) >= 0) {
             next_print += DEBUG_PRINT_MS;
             board_led((control_count / CONTROL_HZ) & 1);   /* 0.5 Hz blink = loop alive */
-
+            /* restart the pp window every tick, printed or not */
             __disable_irq();
             uint16_t lo = cv1_min, hi = cv1_max;
             cv1_min = 0xFFFF;
             cv1_max = 0;
             __enable_irq();
+            if (!status_on || calib_active())
+                continue;
+
             debug_str("cv1 ");
             debug_u32(last_raw[CV_PITCH1]);
             debug_str(" pp ");

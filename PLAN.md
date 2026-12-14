@@ -81,15 +81,15 @@ Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)          
 
 | Function | Pins |
 |---|---|
-| OSC1 (TIM1) | PA8 CH1 reset, PA10 CH3 pulse, PA11 CH4 sub |
+| OSC1 (TIM1) | PA8 CH1 reset, PB15 CH3N pulse, PA11 CH4 sub (PA10 is USART1 RX) |
 | OSC2 (TIM4) | PB6 CH1 reset, PB7 CH2 pulse, PB8 CH3 sub |
 | ADC1 | PA0 CV1, PA1 CV2, PA2 tune1, PA3 tune2, PA4 PW knob1, PA5 PW knob2, PA6 PW CV1, PA7 PW CV2, PB0 saw1 feedback, PB1 saw2 feedback |
 | I2C2 (MCP4728) | PB10 SCL, PB11 SDA, PB12 LDAC |
-| Debug | PA9 USART1 TX, 115200 8N1 |
+| Debug / menu | PA9 USART1 TX, PA10 USART1 RX, 115200 8N1 |
 | LED | PC13 |
 | SWD | PA13, PA14 (JTAG pins PA15/PB3/PB4 freed) |
 
-TIM1 uses CH1/CH3/CH4 (not CH2) so that PA9 stays free for the debug UART. All 10 ADC channels of the
+TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so that PA9/PA10 stay free for the UART. All 10 ADC channels of the
 48-pin package are used; adding more controls needs a CD4051 multiplexer.
 
 ## Key numbers
@@ -151,9 +151,14 @@ TIM1 uses CH1/CH3/CH4 (not CH2) so that PA9 stays free for the debug UART. All 1
   the pitch now holds within ~1.5 cents (was ~6). A 100 nF cap on PA0 only cut it ~13%, so the
   noise is mostly VDDA/internal: give VDDA its own filtering on the PCB.
 - [x] `pp` (raw CV spread per 200 ms window) on the status line.
-- [ ] Turn on the tune knobs (`HW_HAS_TUNE_KNOBS`) and the CV2 input.
-- [ ] A calibration mode (button or UART command) that stores the 1 V / 3 V readings in the last flash
-  page, with a checksum.
+- [x] Tune knobs on (`HW_HAS_TUNE_KNOBS`, PA2/PA3, +-2 octaves). Checked on hardware.
+- [ ] CV2 input (`HW_HAS_PITCH2_CV`): code ready, needs a second pitch source to test.
+- [x] Calibration over the UART (`c`): 1 V / 3 V readings, plausibility check (+-25 % of the
+  expected span, sign must match the front-end), stored at 0x0800FC00 with magic, version and
+  CRC-32. Stored values that no longer fit the front-end in config.h are ignored at boot.
+  Checked on hardware: breadboard ADC was ~-150 raw16 offset, +0.45 % gain; after calibration
+  0.413 V -> 1.238 V at PA0 gives 1.996 octaves (multimeter-limited). Reload after reset and
+  rejection of a bad span both work.
 - [ ] Optionally, VREFINT correction (would show whether the leftover noise is VDDA).
 - *Done when:* with a bench supply, the scope or a tuner shows ±1–2 cents across 8 octaves.
 

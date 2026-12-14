@@ -13,6 +13,7 @@
 typedef struct {
     TIM_TypeDef *tim;
     uint8_t ch_reset, ch_pulse, ch_sub;   /* timer channels 1..4 */
+    uint8_t pulse_on_n;                   /* pulse on the CHxN pin (TIM1 only) */
     dco_regs_t regs;                      /* last values written */
 } dco_t;
 

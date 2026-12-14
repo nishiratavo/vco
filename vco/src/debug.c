@@ -1,5 +1,5 @@
 /*
- * debug.c - USART1, TX only on PA9 (PA10 is used by TIM1 CH3).
+ * debug.c - USART1: TX on PA9 (blocking), RX on PA10 (interrupt + ring buffer).
  */
 #include "debug.h"
 #include "config.h"
@@ -15,9 +15,42 @@ void debug_init(void)
     g.Mode = GPIO_MODE_AF_PP;
     g.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(GPIOA, &g);
+    g.Pin = GPIO_PIN_10;
+    g.Mode = GPIO_MODE_INPUT;
+    g.Pull = GPIO_PULLUP;            /* idle high when no adapter is connected */
+    HAL_GPIO_Init(GPIOA, &g);
 
     USART1->BRR = (72000000u + DEBUG_BAUD / 2) / DEBUG_BAUD;   /* APB2 = 72 MHz */
-    USART1->CR1 = USART_CR1_UE | USART_CR1_TE;
+    USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE;
+
+    HAL_NVIC_SetPriority(USART1_IRQn, 3, 0);   /* below the CV DMA (1) */
+    HAL_NVIC_EnableIRQ(USART1_IRQn);
+}
+
+/* ---- RX: single producer (IRQ), single consumer (main loop) ---- */
+#define RX_SIZE 32u   /* power of two */
+static volatile uint8_t rx_buf[RX_SIZE];
+static volatile uint32_t rx_head, rx_tail;
+
+void USART1_IRQHandler(void)
+{
+    uint32_t sr = USART1->SR;
+    if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+        uint8_t c = (uint8_t)USART1->DR;          /* reading DR also clears ORE */
+        if (rx_head - rx_tail < RX_SIZE) {
+            rx_buf[rx_head % RX_SIZE] = c;
+            rx_head++;
+        }
+    }
+}
+
+int debug_getc(void)
+{
+    if (rx_tail == rx_head)
+        return -1;
+    int c = rx_buf[rx_tail % RX_SIZE];
+    rx_tail++;
+    return c;
 }
 
 static void put(char c)

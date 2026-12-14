@@ -2,12 +2,12 @@
  * config.h - pin map, rates and hardware options. See PLAN.md for the
  * reasoning behind the pin choices.
  *
- *  OSC1 (TIM1)  PA8  CH1 ramp reset    PA10 CH3 pulse    PA11 CH4 sub
+ *  OSC1 (TIM1)  PA8  CH1 ramp reset    PB15 CH3N pulse   PA11 CH4 sub
  *  OSC2 (TIM4)  PB6  CH1 ramp reset    PB7  CH2 pulse    PB8  CH3 sub
  *  ADC1         PA0..PA7, PB0, PB1 (see cv.h for the channel list)
  *  TIM3         ADC trigger (internal, no pin)
  *  I2C2         PB10 SCL, PB11 SDA -> MCP4728;  PB12 -> MCP4728 LDAC
- *  USART1       PA9 TX debug output, 115200 8N1
+ *  USART1       PA9 TX status/menu, PA10 RX commands, 115200 8N1
  *  LED          PC13 (active low)
  *  SWD          PA13, PA14
  */
@@ -18,7 +18,7 @@
 /* Set to 1 once the part is wired; unconnected ADC pins float and would
  * make the pitch wander, so their readings are ignored when 0. */
 #define HW_HAS_PITCH2_CV    0   /* PA1: OSC2 pitch CV (else OSC2 follows CV1) */
-#define HW_HAS_TUNE_KNOBS   0   /* PA2, PA3 */
+#define HW_HAS_TUNE_KNOBS   1   /* PA2, PA3 */
 #define HW_HAS_PW_KNOBS     0   /* PA4, PA5 */
 #define HW_HAS_PW_CV        0   /* PA6, PA7 */
 #define HW_HAS_MCP4728      0   /* I2C2 + LDAC */
@@ -38,6 +38,13 @@
 #define CV_ADC_V_AT_0V     0.0
 #define CV_ADC_V_PER_V     (3.3 / 8.0)
 #define CV_ADC_VREF        3.3
+
+/* Calibration: a measured 1 V -> 3 V span more than 25 % away from the
+ * default front-end is rejected (wrong voltage, unplugged, swapped order). */
+#define CAL_SPAN_TOLERANCE 0.25
+#define CAL_AVERAGE_FRAMES 256      /* 128 ms per reading at 2 kHz */
+/* Last 1 KB page of the first 64 KB: valid on both C8 and CB chips */
+#define SETTINGS_FLASH_ADDR 0x0800FC00u
 
 /* Smoothing: jump on changes above 50 cents, else one-pole with 1/4 */
 #define PITCH_JUMP_CENTS   50

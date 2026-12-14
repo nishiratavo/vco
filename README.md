@@ -19,4 +19,13 @@ make test     # host unit tests for the pitch math (needs gcc)
 make flash    # flash with st-flash (ST-Link)
 ```
 
-Debug output: 115200 8N1 on PA9 (USART1 TX), e.g. `picocom -b 115200 /dev/ttyUSB0`.
+Serial port: 115200 8N1, PA9 = TX (to the adapter's RX), PA10 = RX (to the adapter's TX),
+e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
+
+| Key | Action |
+|---|---|
+| `c` | Calibrate the pitch input: apply 1 V, Enter, apply 3 V, Enter. Saved to flash. |
+| `i` | Show the calibration in use |
+| `d` | Erase the stored calibration, go back to the defaults |
+| `p` | Pause / resume the status line |
+| `h` | Help |

@@ -4,9 +4,11 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "dco_math.h"
 #include "pitch.h"
+#include "settings.h"
 
 #define PITCH_SMOOTH_SHIFT_TEST 4   /* keep in sync with config.h */
 
@@ -173,6 +175,24 @@ static void test_cv(void)
     }
 }
 
+static void test_settings(void)
+{
+    settings_t st;
+    memset(&st, 0, sizeof st);
+    st.cal[0].offset = 58000;
+    st.cal[0].gain = -536871;
+    st.cal[1] = st.cal[0];
+    settings_seal(&st);
+    CHECK(settings_valid(&st), "sealed settings are valid");
+
+    settings_t bad = st;
+    bad.cal[1].gain ^= 1;
+    CHECK(!settings_valid(&bad), "one changed bit is detected");
+
+    memset(&bad, 0xFF, sizeof bad);   /* erased flash */
+    CHECK(!settings_valid(&bad), "erased flash is not valid");
+}
+
 static void test_charge(void)
 {
     /* charge code proportional to frequency: one octave up doubles it */
@@ -192,6 +212,7 @@ int main(void)
     test_dco_regs();
     test_cv();
     test_charge();
+    test_settings();
     if (failures) {
         printf("%d check(s) FAILED\n", failures);
         return 1;
