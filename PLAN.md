@@ -30,8 +30,8 @@ Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)          
 | Oscillators | Two: OSC1 on TIM1, OSC2 on TIM4 | Both timers count at 72 MHz. TIM4 can be hard-synced to TIM1 internally (ITR0, slave reset mode). |
 | Charge DAC | MCP4728: channel A = OSC1, B = OSC2, C/D spare | On hand, and also used by C&P. 12-bit: the bottom octaves get few DAC steps (see risks). |
 | CV front-end | MCP6004 on a filtered 3.3 V analog rail | Rail-to-rail, so the ADC is never overdriven. Same part as C&P. |
-| Output stages | TL072/TL074 on ±12 V | Needed to reach ±5 V. **To buy.** |
-| Ramp core (breadboard) | MCP6004 on 5 V, or TL07x | Decide in Phase 3. |
+| Output stages | TL074 on ±12 V | Needed to reach ±5 V. On hand. |
+| Ramp core and all ±12 V signals | TL074 on ±12 V | Inverter → integrator (2N3904 reset) → output stage. MCP6004 (3.3 V) only for circuits feeding the ADC. See `hardware/phase3_ramp_core.md`. |
 
 ### Eurorack conventions to target
 
@@ -168,6 +168,7 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
 - *Done when:* the scope shows all outputs locked together, with no glitches under PWM and sync.
 
 ### Phase 3: Ramp core on a breadboard
+Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core.md`](hardware/phase3_ramp_core.md).
 - Integrator, plus a reset switch (2N3904, or a DG4xx-type analog switch) driven by the reset output.
 - Feed the charge voltage from a pot first, then from the MCP4728 (`HW_HAS_MCP4728`).
 - *Done when:* the saw stays clean, and its amplitude stays within about ±5% over the range.
