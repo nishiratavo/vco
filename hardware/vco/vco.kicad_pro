@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "filename": "vco.kicad_pro",
+    "version": 1
+  },
+  "schematic": {
+    "meta": {
+      "version": 1
+    }
+  },
+  "sheets": [
+    [
+      "1476f4d9-9307-5240-a5bb-57c6d40059d0",
+      "Root"
+    ],
+    [
+      "0ad516b2-6f1b-5e40-b94f-cf2ea099159e",
+      "OSC1"
+    ],
+    [
+      "2e1d9fc6-11b0-5985-b850-76d85bec7b72",
+      "OSC2"
+    ]
+  ]
+}

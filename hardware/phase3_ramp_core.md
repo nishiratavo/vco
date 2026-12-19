@@ -3,6 +3,10 @@
 One oscillator first (OSC1). OSC2 is the same circuit on a second TL074,
 driven by DAC B and PB6.
 
+**KiCad project:** [`vco/vco.kicad_pro`](vco/vco.kicad_pro), printable copy in
+[`vco/vco.pdf`](vco/vco.pdf). Part numbers match this page; OSC2 uses R11–R20,
+C4–C6, Q2, U2 and J2 for the same positions.
+
 Op-amp split (project rule):
 - **TL074 on ±12 V**: everything that sees Eurorack voltages (this circuit).
 - **MCP6004 on 3.3 V**: only for circuits feeding the STM32 ADC.
@@ -29,7 +33,7 @@ Op-amp split (project rule):
 ### U1A: inverter, gain −2
 
 ```
-                        Rf 20k
+                       R10 20k
                    +----/\/\/----+
                    |             |
  VOUTA --R1 10k----+             |
@@ -101,7 +105,7 @@ Tie U1D `+` (pin 12) to GND and `-` (pin 13) to its output (pin 14).
 | Q1 | 2N3904 | BC547 / 2N2222 also fine |
 | C1 | 2.2 nF | **C0G/NP0 or polypropylene/polystyrene film**. X7R changes value with voltage, which bends the ramp. |
 | R1, R6 | 10k | 1 % metal film if you have them |
-| Rf, R7 | 20k | (or 2 × 10k in series) |
+| R10, R7 | 20k | (or 2 × 10k in series) |
 | R3 | 18k | sets the amplitude; 15k–22k are all fine, the firmware calibrates it later |
 | R4 | 1k | base drive, ~2.6 mA from PA8 |
 | R5 | 10k | keeps Q1 off when PA8 is low or unpowered |
@@ -165,6 +169,14 @@ amplitude is `2 × 2.048 V / (19.9 kHz × 18k × 2.2 nF) ≈ 5.2 V` at every pit
   measures the real amplitude per octave and corrects the DAC codes. The
   optional DAC C fine channel fixes the code resolution down there (13 codes
   at C2).
+
+**ngspice check** (generic 3 MHz, 13 V/µs op-amp model, not a TL074 vendor model):
+- Peak 5.0–5.2 V from C2 to C10 with no op-amp offset; straight to within 2 mV.
+- The ramp discharges in about 0.5 µs, well inside the 1.5 µs reset pulse.
+- With 3 mV of offset in both op-amps, the error is ±0.6 % at octave 8, ±6 % at
+  octave 5 and ±46 % at octave 2.
+- RAMP dips to about −0.26 V at each reset, so the Phase 4 ADC buffer must
+  tolerate a small negative input.
 
 ## Bring-up steps
 
