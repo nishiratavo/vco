@@ -180,6 +180,7 @@ class Project:
     def __init__(self, name, title, date, rev):
         self.name, self.title, self.date, self.rev = name, title, date, rev
         self.sheets = []
+        self.flat = False    # True: every sheet is a standalone file, labels are boxed pin names
         self.root_uuid = uid(name, "root")
         self.pwr = 0
 
@@ -223,13 +224,16 @@ class Project:
         for sh in self.sheets:
             for net, *_ in sh.connections:
                 sheets_of.setdefault(net, set()).add(sh.file)
-        self.global_nets = {n for n, s in sheets_of.items() if len(s) > 1 and n not in POWER}
+        self.global_nets = {n for n, s in sheets_of.items() if len(s) > 1 and n not in POWER and not self.flat}
         for i, sh in enumerate(self.sheets):
             self._write_sheet(sh, outdir, i)
-        self._write_root(outdir)
-        self._write_pro(outdir)
+        if not self.flat:
+            self._write_root(outdir)
+            self._write_pro(outdir)
 
     def _path(self, sh):
+        if self.flat:
+            return f"/{uid(self.name, 'sheet', sh.file)}"
         return f"/{self.root_uuid}/{uid(self.name, 'sheet', sh.file)}"
 
     def _symbol(self, sh, lib_id, ref, value, x, y, unit, in_bom, dnp, pins_, desc, ref_at, val_at, hide_ref, extra, rot=0, val_just="left", hide_val=False, mirror=False):
@@ -293,6 +297,8 @@ class Project:
                 if net in self.global_nets:
                     shape = "output" if net in sh.outs else "input"
                     body.append(f'(hierarchical_label {q(net)} (shape {shape}) (at {g(x)} {g(y)} {ang}) {FONT} (justify {just})) (uuid "{uid(sh.file, "hl", net, x, y)}"))')
+                elif self.flat:
+                    body.append(f'(global_label {q(net)} (shape passive) (at {g(x)} {g(y)} {ang}) {FONT} (justify {just})) (uuid "{uid(sh.file, "gl", net, x, y)}"))')
                 else:
                     body.append(f'(label {q(net)} (at {g(x)} {g(y)} {ang}) {FONT} (justify {just} bottom)) (uuid "{uid(sh.file, "lb", net, x, y)}"))')
         self._junctions(sh)
@@ -305,7 +311,7 @@ class Project:
             body.append(f'(text {q(s_)} (exclude_from_sim no) (at {g(x)} {g(y)} 0) (effects (font (size {size} {size}){" bold" if bold else ""}) (justify left top)) (uuid "{uid(sh.file, "text", x, y, s_)}"))')
         libs = "\n".join(dump(lib_symbol(l)) for l in sorted(used))
         tb = f'(title_block (title {q(sh.title)}) (date {q(self.date)}) (rev {q(self.rev)}) (comment 1 {q(self.title)}))'
-        txt = f'(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid "{uid(self.name, "sheet", sh.file)}") (paper "{sh.paper}")\n{tb}\n(lib_symbols {libs})\n' + "\n".join(body) + "\n)\n"
+        txt = f'(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid "{uid(self.name, "sheet", sh.file)}") (paper "{sh.paper}")\n{tb}\n(lib_symbols {libs})\n' + "\n".join(body) + ('\n(sheet_instances (path "/" (page "1")))' if self.flat else "") + "\n)\n"
         open(os.path.join(outdir, sh.file), "w").write(txt)
 
     def _junctions(self, sh):

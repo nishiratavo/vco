@@ -3,12 +3,11 @@
 One oscillator first (OSC1). OSC2 is the same circuit on a second TL074,
 driven by DAC B and PB6.
 
-**Schematic:** the breadboard schematic that matches the part numbers on this
-page is in git history (commit 7a4f4dc, `hardware/vco/vco.pdf`; get it with
-`git show 7a4f4dc:hardware/vco/vco.pdf > ramp_core.pdf`). OSC2 uses R11–R20,
-C4–C6, Q2, U2 and J2 for the same positions. The same circuit in the full
-module is the OSC1 sheet of [`vco/vco.kicad_pro`](vco/vco.kicad_pro)
-(different reference numbers, 5xx).
+**Building it:** follow [`breadboard_tests.pdf`](breadboard_tests.pdf), steps 7 to 10
+(made by `scripts/gen_breadboard.py`). It uses the module's part numbers (5xx, 6xx), the
+same as the OSC1 and OSC2 sheets of [`vco/vco.kicad_pro`](vco/vco.kicad_pro). The part
+numbers on this page belong to the first breadboard schematic, which is in git history:
+`git show 7a4f4dc:hardware/vco/vco.pdf > ramp_core.pdf`.
 
 Op-amp split (project rule):
 - **TL074 on ±12 V**: everything that sees Eurorack voltages (this circuit).
