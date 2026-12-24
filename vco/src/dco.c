@@ -17,6 +17,11 @@ dco_t dco2 = {.tim = TIM4, .ch_reset = 1, .ch_pulse = 2, .ch_sub = 3};
 #define OCM_PWM1   6u   /* high while CNT < CCR */
 #define OCM_TOGGLE 3u   /* toggle on CNT == CCR */
 
+/* Trigger wiring inside the F103 (RM0008, "TIMx internal trigger connection") */
+#define TS_TIM4_FROM_TIM1 0u                /* TIM4 ITR0 = TIM1 TRGO */
+#define TS_TIM1_FROM_TIM2 TIM_SMCR_TS_0     /* TIM1 ITR1 = TIM2 TRGO */
+#define SMS_RESET         TIM_SMCR_SMS_2    /* trigger restarts the counter */
+
 static volatile uint32_t *ccr(TIM_TypeDef *t, uint8_t ch)
 {
     return &t->CCR1 + (ch - 1);   /* CCR1..CCR4 are consecutive */
@@ -57,6 +62,51 @@ static void timer_init(dco_t *d)
     t->CR1 |= TIM_CR1_CEN;
 }
 
+/* PA15 -> TIM2 capture 1 -> TIM2 TRGO, available to TIM1 as ITR1.
+ * The external input transistor inverts, so a rising edge at the jack is a
+ * falling edge here. */
+static void sync_input_init(void)
+{
+    __HAL_RCC_TIM2_CLK_ENABLE();
+
+    GPIO_InitTypeDef g = {0};
+    g.Pin = GPIO_PIN_15;
+    g.Mode = GPIO_MODE_INPUT;
+    g.Pull = GPIO_PULLUP;            /* quiet when nothing is connected */
+    HAL_GPIO_Init(GPIOA, &g);
+
+    /* TIM2_CH1 on PA15. SWJ_CFG reads back as undefined, so it must be
+     * written again with every MAPR change: keep SWD on, JTAG off. */
+    AFIO->MAPR = (AFIO->MAPR & ~(AFIO_MAPR_SWJ_CFG | AFIO_MAPR_TIM2_REMAP)) |
+                 AFIO_MAPR_SWJ_CFG_JTAGDISABLE | AFIO_MAPR_TIM2_REMAP_PARTIALREMAP1;
+
+    TIM2->CR1 = 0;
+    TIM2->PSC = 0;
+    TIM2->ARR = 0xFFFF;
+    TIM2->CCMR1 = TIM_CCMR1_CC1S_0 |                    /* CH1 = input TI1 */
+                  TIM_CCMR1_IC1F_0 | TIM_CCMR1_IC1F_1;  /* 8 equal samples: ~0.1 us */
+    TIM2->CCER = TIM_CCER_CC1P | TIM_CCER_CC1E;         /* capture falling edges */
+    TIM2->CR2 = TIM_CR2_MMS_1 | TIM_CR2_MMS_0;          /* each capture -> TRGO */
+    TIM2->CR1 = TIM_CR1_CEN;
+}
+
+static void set_sync(TIM_TypeDef *t, uint32_t source, int on)
+{
+    t->SMCR = source;                /* pick the source with the slave mode off */
+    if (on)
+        t->SMCR = source | SMS_RESET;
+}
+
+void dco_sync_osc2(int on)
+{
+    set_sync(TIM4, TS_TIM4_FROM_TIM1, on);
+}
+
+void dco_sync_ext(int on)
+{
+    set_sync(TIM1, TS_TIM1_FROM_TIM2, on);
+}
+
 void dco_init(void)
 {
     __HAL_RCC_TIM1_CLK_ENABLE();
@@ -76,6 +126,12 @@ void dco_init(void)
 
     timer_init(&dco1);
     timer_init(&dco2);
+
+    /* TIM1 TRGO = OC1REF, the reset pulse: rises at every period start. The
+     * update event would be the obvious choice, but dco_apply() masks it
+     * (UDIS) while writing, and a wrap in that window would lose a sync. */
+    TIM1->CR2 = TIM_CR2_MMS_2;
+    sync_input_init();
 }
 
 void dco_apply(dco_t *d, const dco_regs_t *r)

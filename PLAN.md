@@ -86,6 +86,7 @@ Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)          
 | ADC1 | PA0 CV1, PA1 CV2, PA2 tune1, PA3 tune2, PA4 PW knob1, PA5 PW knob2, PA6 PW CV1, PA7 PW CV2, PB0 saw1 feedback, PB1 saw2 feedback |
 | I2C2 (MCP4728) | PB10 SCL, PB11 SDA, PB12 LDAC |
 | Debug / menu | PA9 USART1 TX, PA10 USART1 RX, 115200 8N1 |
+| External sync in | PA15 (TIM2 CH1, remapped), falling edge |
 | LED | PC13 |
 | SWD | PA13, PA14 (JTAG pins PA15/PB3/PB4 freed) |
 
@@ -162,9 +163,15 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
 - [ ] Optionally, VREFINT correction (would show whether the leftover noise is VDDA).
 - *Done when:* with a bench supply, the scope or a tuner shows ±1–2 cents across 8 octaves.
 
-### Phase 2: Timer outputs complete
-- PW knobs and PW CV inputs.
-- Hard sync of OSC2 to OSC1 (TIM4 slave reset from ITR0), and an external sync input.
+### Phase 2: Timer outputs complete 🟡 (firmware written, not tested on hardware)
+- [ ] PW knobs (PA4/PA5, 50–95 %) plus PW CV (PA6/PA7, 10 %/V, sum limited to 5–95 %).
+- [ ] Hard sync of OSC2 to OSC1 (`s` key): TIM4 slave reset from ITR0. TIM1's trigger output is
+  OC1REF (the reset pulse), not the update event, which `dco_apply()` masks while writing.
+- [ ] External sync of OSC1 (`x` key): falling edge on PA15 → TIM2 capture → TIM1 ITR1. If OSC2
+  is synced to OSC1 it follows too.
+- [ ] External sync input circuit (switches at about 2 V, protects PA15 from ±12 V):
+  jack → 100k → base of a 2N3904; 47k and a 1N4148 (cathode to base) from base to GND;
+  emitter to GND; collector to PA15 with 10k to 3.3 V.
 - *Done when:* the scope shows all outputs locked together, with no glitches under PWM and sync.
 
 ### Phase 3: Ramp core on a breadboard

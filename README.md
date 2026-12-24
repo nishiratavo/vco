@@ -27,5 +27,7 @@ e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
 | `c` | Calibrate the pitch input: apply 1 V, Enter, apply 3 V, Enter. Saved to flash. |
 | `i` | Show the calibration in use |
 | `d` | Erase the stored calibration, go back to the defaults |
+| `s` | Hard sync OSC2 to OSC1 on / off (off after a reset) |
+| `x` | External sync of OSC1 from PA15 on / off (off after a reset) |
 | `p` | Pause / resume the status line |
 | `h` | Help |

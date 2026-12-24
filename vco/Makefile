@@ -41,7 +41,7 @@ LDFLAGS     = $(ARCH) -specs=nano.specs -specs=nosys.specs -nostartfiles \
               -L$(BASE)/linker -T$(BASE)/linker/STM32F1xx/$(DEVICE).ld \
               -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/vco.map
 
-HOST_SRC    = tests/test_pitch.c src/pitch.c src/pitch_table.c src/dco_math.c src/settings.c
+HOST_SRC    = tests/test_pitch.c src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c
 
 .PHONY: all test flash clean
 .DELETE_ON_ERROR:

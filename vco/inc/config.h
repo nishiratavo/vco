@@ -6,6 +6,7 @@
  *  OSC2 (TIM4)  PB6  CH1 ramp reset    PB7  CH2 pulse    PB8  CH3 sub
  *  ADC1         PA0..PA7, PB0, PB1 (see cv.h for the channel list)
  *  TIM3         ADC trigger (internal, no pin)
+ *  TIM2         PA15 CH1 external sync input (falling edge, pull-up)
  *  I2C2         PB10 SCL, PB11 SDA -> MCP4728;  PB12 -> MCP4728 LDAC
  *  USART1       PA9 TX status/menu, PA10 RX commands, 115200 8N1
  *  LED          PC13 (active low)
@@ -19,8 +20,8 @@
  * make the pitch wander, so their readings are ignored when 0. */
 #define HW_HAS_PITCH2_CV    0   /* PA1: OSC2 pitch CV (else OSC2 follows CV1) */
 #define HW_HAS_TUNE_KNOBS   1   /* PA2, PA3 */
-#define HW_HAS_PW_KNOBS     0   /* PA4, PA5 */
-#define HW_HAS_PW_CV        0   /* PA6, PA7 */
+#define HW_HAS_PW_KNOBS     1   /* PA4, PA5 */
+#define HW_HAS_PW_CV        1   /* PA6, PA7 */
 #define HW_HAS_MCP4728      0   /* I2C2 + LDAC */
 
 /* ---- Pitch -------------------------------------------------------------- */
@@ -52,8 +53,21 @@
 
 /* ---- Oscillator core ---------------------------------------------------- */
 #define RAMP_RESET_NS      1500     /* discharge pulse width */
-#define PW_MIN_DUTY        DCO_DUTY_50
-#define PW_MAX_DUTY        62259u   /* 95 % */
+
+/* ---- Pulse width (Q16 duty: 65536 = 100 %) ------------------------------ */
+#define PW_KNOB_MIN        32768u   /* 50 %: knob fully down */
+#define PW_KNOB_MAX        62259u   /* 95 %: knob fully up */
+#define PW_LIMIT_MIN       3277u    /* 5 %: knob + CV never goes outside */
+#define PW_LIMIT_MAX       62259u   /* 95 % */
+/* PW CV front-end: ADC volts = AT_0V + PER_V * input volts.
+ * Breadboard: a pot on PA6/PA7; centre (1.65 V) = no change, ends = -+5 V.
+ * Planned MCP6004 inverting stage: same numbers with PER_V = -0.33. */
+#define PW_CV_ADC_V_AT_0V  1.65
+#define PW_CV_ADC_V_PER_V  0.33
+#define PW_CV_DUTY_PER_V   0.10     /* 10 % per volt: +-5 V covers it all */
+/* One-pole filters at 2 kHz: 4 = ~20 Hz (knob), 2 = ~90 Hz (CV) */
+#define PW_KNOB_SMOOTH_SHIFT 4
+#define PW_CV_SMOOTH_SHIFT   2
 
 /* ---- Control loop ------------------------------------------------------- */
 #define CV_TRIGGER_HZ      16000u   /* ADC scans per second */

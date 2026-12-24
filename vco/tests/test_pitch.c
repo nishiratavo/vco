@@ -7,7 +7,9 @@
 #include <string.h>
 
 #include "dco_math.h"
+#include "config.h"
 #include "pitch.h"
+#include "pw.h"
 #include "settings.h"
 
 #define PITCH_SMOOTH_SHIFT_TEST 4   /* keep in sync with config.h */
@@ -205,6 +207,49 @@ static void test_charge(void)
     CHECK(dco_charge_code(pmax / 2, k, 4095) == 4095, "clamped");
 }
 
+static void test_pw(void)
+{
+    uint16_t zero = pw_cv_zero();
+    CHECK(pw_duty(0, zero) == PW_KNOB_MIN, "knob down %u", pw_duty(0, zero));
+    CHECK(abs((int)pw_duty(65520, zero) - (int)PW_KNOB_MAX) < 20, "knob up %u",
+          pw_duty(65520, zero));
+
+    /* volts at the jack -> ADC reading -> duty, 10 % per volt */
+    for (int v = -4; v <= 4; v++) {
+        double adc = PW_CV_ADC_V_AT_0V + PW_CV_ADC_V_PER_V * v;
+        uint32_t d = pw_duty(0, (uint16_t)(adc / CV_ADC_VREF * 65536.0));
+        double want = 0.5 + PW_CV_DUTY_PER_V * v;
+        CHECK(fabs(d / 65536.0 - want) < 0.001, "%d V -> %.4f", v, d / 65536.0);
+    }
+
+    /* every combination stays inside the limits, and leaves usable registers
+     * at the ends of the pitch range */
+    for (int k = 0; k <= 65520; k += 840)
+        for (int c = 0; c <= 65520; c += 840) {
+            uint32_t d = pw_duty((uint16_t)k, (uint16_t)c);
+            CHECK(d >= PW_LIMIT_MIN && d <= PW_LIMIT_MAX, "duty %u", d);
+            for (int hi = 0; hi < 2; hi++) {
+                dco_regs_t r;
+                dco_compute(pitch_to_period(hi ? PITCH_MAX : PITCH_MIN), d, 1500, &r);
+                double got = r.ccr_pulse / (r.arr + 1.0);
+                CHECK(fabs(got - d / 65536.0) < 0.001, "duty %u -> %.4f", d, got);
+            }
+        }
+
+    /* smoothing: starts on the first reading, settles, filters noise */
+    pw_smooth_t s = {0};
+    CHECK(pw_update(&s, 30000, zero) == pw_duty(30000, zero), "no fade-in at boot");
+    uint32_t d = 0;
+    for (int i = 0; i < 400; i++)
+        d = pw_update(&s, 60000, 40000);
+    CHECK(abs((int)d - (int)pw_duty(60000, 40000)) <= 2, "settles up %u", d);
+    for (int i = 0; i < 400; i++)
+        d = pw_update(&s, 1000, 20000);
+    CHECK(abs((int)d - (int)pw_duty(1000, 20000)) <= 2, "settles down %u", d);
+    printf("pulse width: 10 %%/V, limits %.1f..%.1f %%\n", PW_LIMIT_MIN / 655.36,
+           PW_LIMIT_MAX / 655.36);
+}
+
 int main(void)
 {
     test_exp2();
@@ -212,6 +257,7 @@ int main(void)
     test_dco_regs();
     test_cv();
     test_charge();
+    test_pw();
     test_settings();
     if (failures) {
         printf("%d check(s) FAILED\n", failures);

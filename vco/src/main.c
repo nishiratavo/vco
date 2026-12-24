@@ -15,6 +15,7 @@
 #include "debug.h"
 #include "mcp4728.h"
 #include "pitch.h"
+#include "pw.h"
 #include "stm32f1xx_hal.h"
 
 #define NUM_OSC 2
@@ -28,15 +29,12 @@ static uint32_t charge_k;
 static pitch_smooth_t smooth[NUM_OSC];
 static volatile pitch_q16_t pitch_state[NUM_OSC];
 static volatile uint16_t charge_code[NUM_OSC];
+static pw_smooth_t pw[NUM_OSC];
+static volatile uint32_t duty_state[NUM_OSC];
 static volatile uint32_t dac_pending;
 static volatile uint16_t last_raw[CV_COUNT];
 static volatile uint32_t control_cycles, control_count;
 static volatile uint16_t cv1_min = 0xFFFF, cv1_max;   /* per print window */
-
-static uint32_t knob_to_duty(uint16_t raw16)
-{
-    return PW_MIN_DUTY + (uint32_t)(((uint64_t)raw16 * (PW_MAX_DUTY - PW_MIN_DUTY)) >> 16);
-}
 
 void cv_frame_ready(const uint16_t raw16[CV_COUNT])
 {
@@ -56,10 +54,10 @@ void cv_frame_ready(const uint16_t raw16[CV_COUNT])
                          PITCH_SMOOTH_SHIFT);
         pitch_state[i] = p;
 
-        uint32_t duty = DCO_DUTY_50;
-        if (HW_HAS_PW_KNOBS)
-            duty = knob_to_duty(raw16[CV_PW_KNOB1 + i]);
-        /* PW CV inputs: Phase 2 */
+        uint16_t pw_knob = HW_HAS_PW_KNOBS ? raw16[CV_PW_KNOB1 + i] : 0;   /* 0 = 50 % */
+        uint16_t pw_cv = HW_HAS_PW_CV ? raw16[CV_PW_CV1 + i] : pw_cv_zero();
+        uint32_t duty = pw_update(&pw[i], pw_knob, pw_cv);
+        duty_state[i] = duty;
 
         uint32_t period = pitch_to_period(p);
         dco_regs_t r;
@@ -85,6 +83,7 @@ static void print_osc(int i, const dco_t *d)
     dco_regs_t r = d->regs;
     pitch_q16_t p = pitch_state[i];
     uint16_t code = charge_code[i];
+    uint32_t duty = duty_state[i];
     __enable_irq();
 
     uint32_t period = dco_regs_period(&r);
@@ -102,19 +101,22 @@ static void print_osc(int i, const dco_t *d)
     debug_u32(r.arr);
     debug_str(" dac ");
     debug_u32(code);
+    debug_str(" pw ");
+    debug_fixed((int32_t)((duty * 1000u) >> 16), 1);
 }
 
 static void print_help(void)
 {
     debug_str("keys: c calibrate  i show calibration  d erase calibration  "
-              "p pause/resume status  h help\n");
+              "p pause/resume status  h help\n"
+              "      s sync osc2 to osc1 on/off  x external sync (PA15) on/off\n");
 }
 
 int main(void)
 {
     board_init();
     debug_init();
-    debug_str("\nvco phase 1\n");
+    debug_str("\nvco phase 2\n");
 
     charge_k = DAC_MAX_CODE * pitch_to_period(PITCH_MAX);
 
@@ -133,7 +135,7 @@ int main(void)
 
     print_help();
 
-    int status_on = 1;
+    int status_on = 1, sync_osc2 = 0, sync_ext = 0;
     uint32_t next_print = HAL_GetTick();
     for (;;) {
         int c = debug_getc();
@@ -151,6 +153,16 @@ int main(void)
             __enable_irq();
             debug_str(settings_erase() ? "stored calibration erased, using defaults\n"
                                        : "FLASH ERASE FAILED\n");
+            break;
+        case 's':
+            sync_osc2 = !sync_osc2;
+            dco_sync_osc2(sync_osc2);
+            debug_str(sync_osc2 ? "osc2 synced to osc1\n" : "osc2 sync off\n");
+            break;
+        case 'x':
+            sync_ext = !sync_ext;
+            dco_sync_ext(sync_ext);
+            debug_str(sync_ext ? "osc1 synced to PA15\n" : "external sync off\n");
             break;
         case 'h': case '?': print_help(); break;
         default: break;
@@ -184,6 +196,8 @@ int main(void)
             debug_u32(hi >= lo ? hi - lo : 0);
             print_osc(0, &dco1);
             print_osc(1, &dco2);
+            debug_str(sync_osc2 ? " | sync 1>2" : " | sync -");
+            debug_str(sync_ext ? " ext" : "");
             debug_str(" | ctrl ");
             debug_u32(control_cycles / 72);
             debug_str("us i2c err ");
