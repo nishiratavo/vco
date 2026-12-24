@@ -10,15 +10,31 @@
   },
   "sheets": [
     [
-      "1476f4d9-9307-5240-a5bb-57c6d40059d0",
+      "ad0390d1-1477-503f-ad8c-46f28f5b7bcd",
       "Root"
     ],
     [
-      "0ad516b2-6f1b-5e40-b94f-cf2ea099159e",
+      "0fdcb81e-93dd-5780-9a68-6a713667851b",
+      "Power"
+    ],
+    [
+      "b25c0bde-b9cc-55c8-9f01-68c1a27b802a",
+      "MCU"
+    ],
+    [
+      "707894a4-ace9-5063-8dbe-8b30f83e1b0f",
+      "Controls"
+    ],
+    [
+      "29007cc0-d723-5925-a728-231c306e4d51",
+      "Inputs"
+    ],
+    [
+      "f9c9a5e2-691f-572e-bec3-0f0f2346f6d7",
       "OSC1"
     ],
     [
-      "2e1d9fc6-11b0-5985-b850-76d85bec7b72",
+      "ca8cc1bb-458c-5f90-bb2a-ee73b0acf271",
       "OSC2"
     ]
   ]

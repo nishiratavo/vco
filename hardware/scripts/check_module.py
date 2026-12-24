@@ -19,10 +19,10 @@ for sh in P.sheets:
             if net:
                 want[net].add((p.ref, pin.num))
 
-mod = os.path.join(here, "..", "module")
-net_file = os.path.join(mod, "vco_module.net")
+mod = os.path.join(here, "..", "vco")
+net_file = os.path.join(mod, "vco.net")
 subprocess.run(["kicad-cli", "sch", "export", "netlist", "--format", "kicadsexpr", "-o", net_file,
-                os.path.join(mod, "vco_module.kicad_sch")], check=True, capture_output=True)
+                os.path.join(mod, "vco.kicad_sch")], check=True, capture_output=True)
 txt = open(net_file).read()
 got = {}
 for blk in re.split(r'\(net \(code', txt[txt.find("(nets"):])[1:]:
