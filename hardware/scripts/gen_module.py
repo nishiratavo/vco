@@ -3,298 +3,430 @@
     python3 hardware/scripts/gen_module.py
 
 The schematic is generated: edit this file, not the .kicad_sch files
-(running it again overwrites them). Every pin ends in a label or a power
-symbol; nets with the same name are connected (across sheets too).
+(running it again overwrites them). check_module.py verifies the result.
+
+Drawing rules (same style as the mixer project): signals run left to right on
+real wires, feedback sits above the op-amp with the - input on top, grounds and
+supplies always hang upright. Labels are only for signals that leave the sheet.
+Coordinates are in grid units of 2.54 mm. A net given as Hn("NAME") is wired
+by hand with W(); a plain name gets a short stub ending in a label/power symbol.
 """
 import os, sys
-sys.path.insert(0, os.path.dirname(__file__))
-from kisch import Project, Sheet
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kisch import Project, Sheet, q, uid
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "vco")
-P = Project("vco", "Dual Juno-style VCO, Eurorack module", "2026-12-24", "draft 1")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "vco")
+P = Project("vco", "Dual Juno-style VCO, Eurorack module", "2026-12-24", "draft 2")
 
-U = 2.54
 def G(n):        # grid units -> mm
-    return round(n * U, 3)
+    return round(n * 2.54, 3)
 
 TL074, MCP6004 = "Amplifier_Operational:TL074", "Amplifier_Operational:MCP6004"
-JACK = "Connector_Audio:AudioJack2_SwitchT"
 OPAMP_PINS = {1: (3, 2, 1), 2: (5, 6, 7), 3: (10, 9, 8), 4: (12, 13, 14)}   # unit: (+, -, out)
+JACK = "Connector_Audio:AudioJack2_SwitchT"
+JACK_DESC = "Thonkiconn PJ398SM 3.5 mm jack; TN is the switched normal (tip touches it when unplugged)"
 
-def R(sh, ref, val, x, y, top, bot, **kw):
-    return sh.part("Device:R", ref, val, G(x), G(y), {"1": top, "2": bot}, **kw)
+# =========================================================================== drawing helpers
+def Hn(net):
+    return (net, "hand")
+
+def W(sh, *pts):
+    sh.wire(*[(G(x), G(y)) for x, y in pts])
+
+def L(sh, net, x, y, d):
+    """label at a wire end; d = direction the wire was going (l/r)"""
+    sh.net_label(net, G(x), G(y), d)
+
+def PW(sh, net, *path):
+    """wire along path, upright power symbol at its end"""
+    W(sh, *path)
+    L(sh, net, *path[-1], "d" if net in ("GND", "-12V") else "u")
+
+def T(sh, x, y, s, size=1.27, bold=False):
+    sh.text(G(x), G(y), s, size, bold)
+
+def at(x, y, dy=1.0, **kw):
+    """reference at (x, y), value one line below"""
+    return {"at": (G(x), G(y)), "val_at": (G(x), G(y + dy)), **kw}
+
+def R(sh, ref, val, x, y, top, bot, lib="Device:R", **kw):
+    """vertical part, pins at y-1.5 and y+1.5"""
+    return sh.part(lib, ref, val, G(x), G(y), {"1": top, "2": bot}, **kw)
 
 def C(sh, ref, val, x, y, top, bot, pol=False, **kw):
-    return sh.part("Device:C_Polarized" if pol else "Device:C", ref, val, G(x), G(y), {"1": top, "2": bot}, **kw)
+    return R(sh, ref, val, x, y, top, bot, lib="Device:C_Polarized" if pol else "Device:C", **kw)
 
-def opamp(sh, lib, ref, unit, x, y, plus, minus, out):
+def Rh(sh, ref, val, x, y, left, right, lib="Device:R", rot=90, **kw):
+    """horizontal part, pins at x-1.5 and x+1.5; rot=270 puts pin 1 on the right"""
+    n = {"1": left, "2": right} if rot == 90 else {"1": right, "2": left}
+    up = 1.75 if lib == "Device:R" else 2.1
+    return sh.part(lib, ref, val, G(x), G(y), n, rot=rot, fields=at(x, y - up, 0.8, just=""), **kw)
+
+def Ch(sh, ref, val, x, y, left, right, **kw):
+    return Rh(sh, ref, val, x, y, left, right, lib="Device:C", **kw)
+
+def opamp(sh, lib, ref, unit, x, y, plus, minus, out, minus_top):
     p, m, o = OPAMP_PINS[unit]
-    return sh.part(lib, ref, "TL074" if lib == TL074 else "MCP6004", G(x), G(y),
-                   {str(p): plus, str(m): minus, str(o): out}, unit=unit)
+    return sh.part(lib, ref, lib.split(":")[1], G(x), G(y), {str(p): plus, str(m): minus, str(o): out}, unit=unit,
+                   mirror=minus_top, fields=at(x + 0.3, y + 2) if minus_top else at(x + 0.3, y - 3))
 
-def opamp_power(sh, lib, ref, x, y, vp, vn):
-    return sh.part(lib, ref, "TL074" if lib == TL074 else "MCP6004", G(x), G(y), {"4": vp, "11": vn}, unit=5)
+def supply(sh, lib, ref, x, y, vp, vn, caps):
+    """op-amp supply pins with their 100 nF: one capacitor to GND, or one per rail"""
+    sh.part(lib, ref, lib.split(":")[1], G(x), G(y), {"4": vp, "11": vn}, unit=5, fields=at(x + 1, y - 0.5))
+    if vn == "GND":
+        C(sh, caps[0], "100n", x + 7, y, vp, "GND")
+        return
+    C(sh, caps[0], "100n", x + 8, y - 2.5, vp, Hn("GND"))
+    C(sh, caps[1], "100n", x + 8, y + 2.5, Hn("GND"), vn)
+    W(sh, (x + 8, y - 1), (x + 8, y), (x + 8, y + 1))
+    PW(sh, "GND", (x + 8, y), (x + 6, y), (x + 6, y + 0.5))
 
-def jack(sh, ref, name, x, y, tip, normal="GND"):
-    return sh.part(JACK, ref, name, G(x), G(y), {"S": "GND", "T": tip, "TN": normal},
-                   desc="Thonkiconn PJ398SM 3.5 mm jack; TN is the switched normal (tip touches it when unplugged)")
+def cap_bank(sh, caps, x, y, step, net):
+    """capacitors in parallel between a supply and GND on two short rails"""
+    for i, (ref, val) in enumerate(caps):
+        C(sh, ref, val, x + i * step, y, Hn(net), Hn("GND"))
+        W(sh, (x + i * step, y - 1.5), (x + i * step, y - 2))
+        W(sh, (x + i * step, y + 1.5), (x + i * step, y + 2))
+        if i:
+            for yy in (y - 2, y + 2):
+                W(sh, (x + (i - 1) * step, yy), (x + i * step, yy))
+    PW(sh, net, (x, y - 2), (x, y - 3))
+    PW(sh, "GND", (x, y + 2), (x, y + 2.5))
+
+def inverter(sh, lib, uref, unit, X, Y, rin, rf, inp, sum_, out, plus=None, cf=None, up=True):
+    """Inverting stage, op-amp at (X, Y). up: - input on top and feedback above it,
+    otherwise upside down. With s = -1 (up) or +1: the input enters at (X-9.5, Y+s), the
+    summing node is (X-5, Y+s), the output node is (X+4, Y)."""
+    s = -1 if up else 1
+    opamp(sh, lib, uref, unit, X, Y, Hn(plus or "GND"), Hn(sum_), Hn(out), up)
+    Rh(sh, *rin, X - 8, Y + s, Hn(inp), Hn(sum_))
+    W(sh, (X - 6.5, Y + s), (X - 5, Y + s), (X - 3, Y + s))
+    W(sh, (X + 3, Y), (X + 4, Y))
+    prev = (Y + s, Y)
+    for (ref, val), dist, f in [(rf, 4, Rh)] + ([(cf, 7.5, Ch)] if cf else []):
+        y = Y + s * dist
+        f(sh, ref, val, X, y, Hn(sum_), Hn(out))
+        W(sh, (X - 5, prev[0]), (X - 5, y), (X - 1.5, y))
+        W(sh, (X + 1.5, y), (X + 4, y), (X + 4, prev[1]))
+        prev = (y, y)
+    if not plus:
+        PW(sh, "GND", (X - 3, Y - s), (X - 3, Y - s + 0.5))
+
+def follower(sh, lib, uref, unit, X, Y, plus, out):
+    """+ input at (X-3, Y-1), output node at (X+4, Y)"""
+    opamp(sh, lib, uref, unit, X, Y, Hn(plus), Hn(out), Hn(out), False)
+    W(sh, (X - 3, Y + 1), (X - 4, Y + 1), (X - 4, Y + 3), (X + 4, Y + 3), (X + 4, Y), (X + 3, Y))
+    if plus == "GND":
+        PW(sh, "GND", (X - 3, Y - 1), (X - 5.5, Y - 1), (X - 5.5, Y - 0.5))
+
+def jack_in(sh, ref, name, x, y, tip, normal="GND"):
+    """input jack, tip at (x+2, y)"""
+    sh.part(JACK, ref, name, G(x), G(y), {"S": Hn("GND"), "T": Hn(tip), "TN": normal},
+            fields=at(x - 2, y - 5.2), desc=JACK_DESC)
+    PW(sh, "GND", (x + 2, y - 1), (x + 3, y - 1), (x + 3, y - 3), (x + 5, y - 3), (x + 5, y - 2))
 
 # =========================================================================== power
-pw = Sheet(P, "Power", "power.kicad_sch", "Power: Eurorack in, protection, +5 V, +3.3 V, +3.3 VA")
-pw.text(G(8), G(8), "Eurorack power in", 2, True)
-pw.text(G(8), G(10), "10-pin shrouded header, red stripe = pin 1 = -12 V.\n1N5819 in each rail: a reversed cable cannot reach the circuit.\n10 R + 47 uF filter each rail (as in the Moritz VCO).", 1.27)
-pw.part("Connector_Generic:Conn_02x05_Odd_Even", "J101", "Eurorack power", G(14), G(26),
-        {"1": "-12V_IN", "2": "-12V_IN", "3": "GND", "4": "GND", "5": "GND", "6": "GND",
-         "7": "GND", "8": "GND", "9": "+12V_IN", "10": "+12V_IN"}, fields={"at": (G(10), G(19))})
-pw.part("Diode:1N5819", "D101", "1N5819", G(36), G(22), {"A": "+12V_IN", "K": "+12V_D"}, fields={"at": (G(34), G(19.5))}, rot=180)
-R(pw, "R101", "10", 46, 22, "+12V_D", "+12V")
-C(pw, "C101", "47u 25V", 56, 22, "+12V", "GND", pol=True)
-C(pw, "C103", "100n", 64, 22, "+12V", "GND")
-pw.part("Diode:1N5819", "D102", "1N5819", G(36), G(34), {"K": "-12V_IN", "A": "-12V_D"}, fields={"at": (G(34), G(31.5))})
-R(pw, "R102", "10", 46, 34, "-12V_D", "-12V")
-C(pw, "C102", "47u 25V", 56, 34, "GND", "-12V", pol=True)
-C(pw, "C104", "100n", 64, 34, "GND", "-12V")
-pw.part("power:PWR_FLAG", "#FLG101", "PWR_FLAG", G(72), G(19), {"1": "+12V"})
-pw.part("power:PWR_FLAG", "#FLG102", "PWR_FLAG", G(78), G(19), {"1": "-12V"})
-pw.part("power:PWR_FLAG", "#FLG103", "PWR_FLAG", G(84), G(19), {"1": "GND"})
+pw = Sheet(P, "Power", "power.kicad_sch", "Power: Eurorack in, +5 V, +3.3 V, +3.3 VA")
+T(pw, 6, 6, "EURORACK POWER IN", 1.5, True)
+T(pw, 6, 7.5, "10-pin shrouded header, red stripe = pin 1 = -12 V. 1N5819 in each rail: a reversed cable cannot reach the circuit.\n"
+              "10 R + 47 uF filter each rail (as in the Moritz VCO).")
+pw.part("Connector_Generic:Conn_02x05_Odd_Even", "J101", "Eurorack power", G(14), G(24),
+        {"1": Hn("-12V_IN"), "2": Hn("-12V_IN"), "9": Hn("+12V_IN"), "10": Hn("+12V_IN"),
+         **{str(i): Hn("GND") for i in range(3, 9)}}, mirror=True, fields=at(11, 15))
+# GND pins: left column down on the left, right column out to the right
+for y in (23, 24, 25):
+    W(pw, (12, y), (10, y))
+    W(pw, (17, y), (19, y))
+W(pw, (10, 23), (10, 25)); PW(pw, "GND", (10, 25), (10, 29))
+W(pw, (19, 23), (19, 25)); PW(pw, "GND", (19, 24), (22, 24), (22, 25))
+# +12 V: pins 9 and 10 joined over the top
+W(pw, (12, 22), (11, 22), (11, 19), (18, 19), (18, 22), (17, 22))
+W(pw, (18, 19), (28.5, 19))
+pw.part("Diode:1N5819", "D101", "1N5819", G(30), G(19), {"A": Hn("+12V_IN"), "K": Hn("+12V_D")}, rot=180, fields=at(30, 17, 0.8, just=""))
+Rh(pw, "R101", "10", 37, 19, Hn("+12V_D"), Hn("+12V"))
+W(pw, (31.5, 19), (35.5, 19)); PW(pw, "+12V", (38.5, 19), (64, 19), (64, 18))
+C(pw, "C101", "47u 25V", 44, 21.5, Hn("+12V"), "GND", pol=True)
+C(pw, "C103", "100n", 52, 21.5, Hn("+12V"), "GND")
+W(pw, (44, 19), (44, 20)); W(pw, (52, 19), (52, 20))
+# -12 V: pins 1 and 2 joined underneath
+W(pw, (12, 26), (11, 26), (11, 34), (18, 34), (18, 26), (17, 26))
+W(pw, (18, 34), (28.5, 34))
+pw.part("Diode:1N5819", "D102", "1N5819", G(30), G(34), {"K": Hn("-12V_IN"), "A": Hn("-12V_D")}, fields=at(30, 32, 0.8, just=""))
+Rh(pw, "R102", "10", 37, 34, Hn("-12V_D"), Hn("-12V"))
+W(pw, (31.5, 34), (35.5, 34)); PW(pw, "-12V", (38.5, 34), (64, 34), (64, 35))
+C(pw, "C102", "47u 25V", 44, 31.5, Hn("GND"), Hn("-12V"), pol=True)
+C(pw, "C104", "100n", 52, 31.5, Hn("GND"), Hn("-12V"))
+W(pw, (44, 33), (44, 34)); W(pw, (52, 33), (52, 34))
+W(pw, (44, 30), (44, 29), (52, 29), (52, 30)); PW(pw, "GND", (52, 29), (57, 29), (57, 30))
 
-pw.text(G(8), G(46), "Logic supply: +12 V -> 5 V -> 3.3 V", 2, True)
-pw.text(G(8), G(48), "Two steps keep the 3.3 V regulator cool. Only the 3.3 V regulator uses +5 V.", 1.27)
-C(pw, "C105", "330n", 12, 60, "+12V", "GND")
-pw.part("Regulator_Linear:L7805", "U101", "L7805", G(22), G(58), {"IN": "+12V", "GND": "GND", "OUT": "+5V"})
-C(pw, "C106", "100n", 32, 60, "+5V", "GND")
-C(pw, "C107", "10u", 40, 60, "+5V", "GND")
-pw.part("Regulator_Linear:AMS1117-3.3", "U102", "AMS1117-3.3", G(50), G(58), {"VI": "+5V", "GND": "GND", "VO": "+3V3"})
-C(pw, "C108", "22u", 60, 60, "+3V3", "GND")
-pw.text(G(8), G(70), "Analog 3.3 V: ferrite + LC filter for VDDA, the CV op-amps and the pots", 2, True)
-pw.text(G(8), G(72), "The ADC uses VDDA as its reference, so the pitch inputs and their offsets\nare built from +3.3VA too: supply drift partly cancels.", 1.27)
-pw.part("Device:FerriteBead_Small", "FB101", "600R@100MHz", G(20), G(84), {"1": "+3V3", "2": "+3.3VA"})
-C(pw, "C109", "10u", 30, 84, "+3.3VA", "GND")
-C(pw, "C110", "100n", 38, 84, "+3.3VA", "GND")
-pw.part("power:PWR_FLAG", "#FLG104", "PWR_FLAG", G(46), G(80), {"1": "+3.3VA"})
+def flag(ref, x, y, net):
+    pw.part("power:PWR_FLAG", ref, "PWR_FLAG", G(x), G(y), {"1": Hn(net)}, fields=at(x, y - 1.6, 0, just=""))
+flag("#FLG101", 60, 19, "+12V")
+flag("#FLG102", 60, 34, "-12V")
+flag("#FLG103", 70, 29, "GND"); PW(pw, "GND", (70, 29), (70, 30))
+
+T(pw, 6, 43, "LOGIC SUPPLY: +12 V -> 5 V -> 3.3 V", 1.5, True)
+T(pw, 6, 44.5, "Two steps keep the 3.3 V regulator cool. Only the 3.3 V regulator uses +5 V.")
+PW(pw, "+12V", (20.0, 51), (8, 51), (8, 50))
+C(pw, "C105", "330n", 12, 53.5, Hn("+12V"), "GND"); W(pw, (12, 51), (12, 52))
+pw.part("Regulator_Linear:L7805", "U101", "L7805", G(23), G(51), {"IN": Hn("+12V"), "GND": "GND", "OUT": Hn("+5V")}, fields=at(21, 47.6))
+W(pw, (26, 51), (45, 51)); PW(pw, "+5V", (30, 51), (30, 50))
+C(pw, "C106", "100n", 34, 53.5, Hn("+5V"), "GND"); W(pw, (34, 51), (34, 52))
+C(pw, "C107", "10u", 40, 53.5, Hn("+5V"), "GND"); W(pw, (40, 51), (40, 52))
+pw.part("Regulator_Linear:AMS1117-3.3", "U102", "AMS1117-3.3", G(48), G(51), {"VI": Hn("+5V"), "GND": "GND", "VO": Hn("+3V3")}, fields=at(46, 47.6))
+PW(pw, "+3V3", (51, 51), (62, 51), (62, 50))
+C(pw, "C108", "22u", 57, 53.5, Hn("+3V3"), "GND"); W(pw, (57, 51), (57, 52))
+
+T(pw, 6, 63, "ANALOG 3.3 V: ferrite + capacitors for VDDA, the CV op-amps and the pots", 1.5, True)
+T(pw, 6, 64.5, "The ADC uses VDDA as its reference, so the pitch inputs and their offsets are built from +3.3VA too: supply drift partly cancels.")
+PW(pw, "+3V3", (13, 71), (8, 71), (8, 70))
+pw.part("Device:FerriteBead_Small", "FB101", "600R@100MHz", G(14), G(71), {"1": Hn("+3V3"), "2": Hn("+3.3VA")}, rot=90, fields=at(14, 69, 0.8, just=""))
+PW(pw, "+3.3VA", (15, 71), (38, 71), (38, 70))
+C(pw, "C109", "10u", 21, 73.5, Hn("+3.3VA"), "GND"); W(pw, (21, 71), (21, 72))
+C(pw, "C110", "100n", 27, 73.5, Hn("+3.3VA"), "GND"); W(pw, (27, 71), (27, 72))
+flag("#FLG104", 33, 71, "+3.3VA")
 
 # =========================================================================== MCU
-mc = Sheet(P, "MCU", "mcu.kicad_sch", "MCU: STM32F103CBT6, clock, reset, SWD, UART")
-mc.text(G(8), G(8), "STM32F103CBT6 (LQFP-48)", 2, True)
-mc.text(G(8), G(10), "Pin use matches vco/inc/config.h. 72 MHz from an 8 MHz crystal.\nPA11/PA12 (USB) are not used for USB: PA11 is OSC1 sub.", 1.27)
+mc = Sheet(P, "MCU", "mcu.kicad_sch", "MCU: STM32F103CBT6, clock, reset, SWD, UART",
+           outs=("RESET1", "RESET2", "PULSE1", "PULSE2", "SUB1", "SUB2", "SCL", "SDA", "LDAC"))
+T(mc, 6, 6, "STM32F103CBT6 (LQFP-48)", 1.5, True)
+T(mc, 6, 7.5, "Pin use matches vco/inc/config.h. 72 MHz from an 8 MHz crystal.\nPA11/PA12 are not used for USB: PA11 is OSC1 sub.")
 X, Y = 60, 40
-mcu_nets = {
+mc.part("MCU_ST_STM32F1:STM32F103CBTx", "U201", "STM32F103CBT6", G(X), G(Y), {
     "PA0": "PITCH1_ADC", "PA1": "PITCH2_ADC", "PA2": "TUNE1", "PA3": "TUNE2",
     "PA4": "PW_KNOB1", "PA5": "PW_KNOB2", "PA6": "PWCV1_ADC", "PA7": "PWCV2_ADC",
-    "PB0": "SAW1_ADC", "PB1": "SAW2_ADC",
-    "PA8": "RESET1", "PB15": "PULSE1", "PA11": "SUB1",
-    "PB6": "RESET2", "PB7": "PULSE2", "PB8": "SUB2",
-    "PB10": "SCL", "PB11": "SDA", "PB12": "LDAC",
-    "PA9": "UART_TX", "PA10": "UART_RX", "PA13": "SWDIO", "PA14": "SWCLK",
-    "PA15": "SYNC_IN", "PB13": "SYNC_SW", "PC13": "LED",
-    "PD0": "OSC_IN", "PD1": "OSC_OUT", "NRST": "NRST", "BOOT0": "BOOT0", "PB2": "BOOT1",
-    "PC14": None, "PC15": None, "PA12": None, "PB3": None, "PB4": None, "PB5": None,
-    "PB9": None, "PB14": None,
-    "1": ("+3V3", "hand"), "24": ("+3V3", "hand"), "36": ("+3V3", "hand"), "48": ("+3V3", "hand"),
-    "9": ("+3.3VA", "hand"),
-    "23": "GND", "35": ("GND", "hand"), "47": ("GND", "hand"), "8": "GND",
-}
-mc.part("MCU_ST_STM32F1:STM32F103CBTx", "U201", "STM32F103CBT6", G(X), G(Y), mcu_nets,
-        fields={"at": (G(X) + 20.5, G(Y) + 38)}, stub={"8": 2.54})
-# VBAT + 3 x VDD joined on top, VDDA on its own to +3.3VA
-x0, top = G(X), G(Y) - 40.64
-yb = top - 5.08
-for dx in (-5.08, -2.54, 0, 2.54):
-    mc.wire((x0 + dx, top), (x0 + dx, yb))
-mc.wire((x0 - 5.08, yb), (x0 - 2.54, yb), (x0, yb), (x0 + 2.54, yb))
-for dx in (-2.54, 0):
-    mc.junction(x0 + dx, yb)
-mc.wire((x0 - 5.08, yb), (x0 - 7.62, yb))
-mc.net_label("+3V3", x0 - 7.62, yb, "l")
-mc.wire((x0 + 5.08, top), (x0 + 5.08, yb - 2.54), (x0 + 10.16, yb - 2.54))
-mc.net_label("+3.3VA", x0 + 10.16, yb - 2.54, "r")
+    "PB0": "SAW1_ADC", "PB1": "SAW2_ADC", "PA8": "RESET1", "PB15": "PULSE1", "PA11": "SUB1",
+    "PB6": "RESET2", "PB7": "PULSE2", "PB8": "SUB2", "PB10": "SCL", "PB11": "SDA", "PB12": "LDAC",
+    "PA15": "SYNC_IN", "PB13": "SYNC_SW",
+    "PA9": Hn("UART_TX"), "PA10": Hn("UART_RX"), "PA13": Hn("SWDIO"), "PA14": Hn("SWCLK"), "PC13": Hn("LED"),
+    "PD0": Hn("OSC_IN"), "PD1": Hn("OSC_OUT"), "NRST": Hn("NRST"), "BOOT0": Hn("BOOT0"), "PB2": Hn("BOOT1"),
+    "PC14": None, "PC15": None, "PA12": None, "PB3": None, "PB4": None, "PB5": None, "PB9": None, "PB14": None,
+    "1": Hn("+3V3"), "24": Hn("+3V3"), "36": Hn("+3V3"), "48": Hn("+3V3"), "9": Hn("+3.3VA"),
+    "23": Hn("GND"), "35": Hn("GND"), "47": Hn("GND"), "8": Hn("GND")}, fields=at(X + 3, Y + 17.5))
+# supplies: VBAT + 3 x VDD together, VDDA on its own
+for dx in (-2, -1, 0, 1):
+    W(mc, (X + dx, Y - 16), (X + dx, Y - 17))
+W(mc, (X - 2, Y - 17), (X + 1, Y - 17)); PW(mc, "+3V3", (X - 2, Y - 17), (X - 2, Y - 18))
+PW(mc, "+3.3VA", (X + 2, Y - 16), (X + 2, Y - 17), (X + 5, Y - 17), (X + 5, Y - 18))
+W(mc, (X + 1, Y + 16), (X + 1, Y + 17), (X, Y + 17)); PW(mc, "GND", (X, Y + 16), (X, Y + 18))
+# reset
+W(mc, (X - 7, Y - 13), (X - 9, Y - 13), (X - 9, Y - 16), (X - 19, Y - 16)); L(mc, "NRST", X - 19, Y - 16, "l")
+C(mc, "C210", "100n", X - 16, Y - 14.5, Hn("NRST"), "GND")
+# boot straps
+Rh(mc, "R201", "10k", X - 11, Y - 11, "GND", Hn("BOOT0"), rot=270); W(mc, (X - 9.5, Y - 11), (X - 7, Y - 11))
+Rh(mc, "R202", "10k", X - 17, Y, "GND", Hn("BOOT1"), rot=270); W(mc, (X - 15.5, Y), (X - 7, Y))
+# crystal
+cx = X - 24
+mc.part("Device:Crystal", "Y201", "8MHz", G(cx), G(Y - 7.5), {"1": Hn("OSC_IN"), "2": Hn("OSC_OUT")}, rot=270, fields=at(cx - 1, Y - 11.2, 0.9))
+W(mc, (X - 7, Y - 9), (cx, Y - 9), (cx - 9, Y - 9))
+W(mc, (X - 7, Y - 8), (cx + 2.5, Y - 8), (cx + 2.5, Y - 6), (cx, Y - 6), (cx - 4, Y - 6))
+C(mc, "C208", "20p", cx - 9, Y - 7.5, Hn("OSC_IN"), "GND")
+C(mc, "C209", "20p", cx - 4, Y - 4.5, Hn("OSC_OUT"), "GND")
+T(mc, cx - 13, Y - 13.5, "Load caps: 2 x (CL - 3 pF);\n20 pF suits a 12-13 pF crystal.")
+# status LED
+W(mc, (X - 7, Y - 6), (X - 8.5, Y - 6), (X - 8.5, Y - 3), (X - 14.5, Y - 3))
+mc.part("Device:LED", "D201", "LED", G(X - 16), G(Y - 3), {"A": Hn("LED_A"), "K": Hn("LED")}, rot=180, fields=at(X - 16, Y - 4.8, 0.8, just=""))
+Rh(mc, "R203", "1k", X - 20.5, Y - 3, "+3V3", Hn("LED_A")); W(mc, (X - 19, Y - 3), (X - 17.5, Y - 3))
+# headers
+T(mc, X + 21, Y - 9, "UART: status and calibration", 1.27, True)
+mc.part("Connector_Generic:Conn_01x03", "J202", "UART 3.3V", G(X + 26), G(Y - 3),
+        {"1": Hn("UART_TX"), "2": Hn("UART_RX"), "3": "GND"}, fields=at(X + 28, Y - 3.5))
+W(mc, (X + 7, Y - 4), (X + 24, Y - 4)); W(mc, (X + 7, Y - 3), (X + 24, Y - 3))
+T(mc, X + 21, Y + 1.2, "SWD: ST-Link", 1.27, True)
+mc.part("Connector_Generic:Conn_01x05", "J201", "SWD", G(X + 26), G(Y + 7),
+        {"1": "+3V3", "2": Hn("SWDIO"), "3": Hn("SWCLK"), "4": Hn("NRST"), "5": "GND"}, fields=at(X + 28, Y + 6.5))
+W(mc, (X + 7, Y), (X + 17, Y), (X + 17, Y + 6), (X + 24, Y + 6))
+W(mc, (X + 7, Y + 1), (X + 15, Y + 1), (X + 15, Y + 7), (X + 24, Y + 7))
+W(mc, (X + 24, Y + 8), (X + 20, Y + 8)); L(mc, "NRST", X + 20, Y + 8, "l")
+# decoupling
+T(mc, 100, 14, "Decoupling: one 100 nF at each VDD pin", 1.27, True)
+cap_bank(mc, [("C201", "100n"), ("C202", "100n"), ("C203", "100n"), ("C204", "100n"), ("C205", "4.7u")], 102, 22, 6, "+3V3")
+T(mc, 136, 14, "VDDA", 1.27, True)
+cap_bank(mc, [("C206", "100n"), ("C207", "1u")], 138, 22, 6, "+3.3VA")
 
-mc.text(G(90), G(8), "Decoupling (one 100 nF at each VDD pin)", 1.5, True)
-for i, ref in enumerate(("C201", "C202", "C203", "C204")):
-    C(mc, ref, "100n", 92 + 7 * i, 16, "+3V3", "GND")
-C(mc, "C205", "4.7u", 120, 16, "+3V3", "GND")
-C(mc, "C206", "100n", 130, 16, "+3.3VA", "GND")
-C(mc, "C207", "1u", 137, 16, "+3.3VA", "GND")
-mc.text(G(126), G(10), "VDDA", 1.27)
+# =========================================================================== controls and inputs
+ci = Sheet(P, "Controls and inputs", "controls_inputs.kicad_sch", "Controls and inputs",
+           outs=("PITCH1_ADC", "PITCH2_ADC", "PWCV1_ADC", "PWCV2_ADC", "TUNE1", "TUNE2", "PW_KNOB1", "PW_KNOB2",
+                 "SAW1_ADC", "SAW2_ADC", "SYNC_IN", "SYNC_SW", "CHARGE1", "CHARGE2", "FINE1", "FINE2"))
 
-mc.text(G(90), G(28), "8 MHz crystal (HSE)", 1.5, True)
-mc.part("Device:Crystal", "Y201", "8MHz", G(100), G(34), {"1": "OSC_IN", "2": "OSC_OUT"}, fields={"at": (G(98), G(31))})
-C(mc, "C208", "20p", 94, 40, "OSC_IN", "GND")
-C(mc, "C209", "20p", 106, 40, "OSC_OUT", "GND")
-mc.text(G(90), G(46), "Load caps: 2 x (CL - 3 pF); 20 pF suits a 12-13 pF crystal.", 1.27)
+def cv_pair(YA, units, jacks, tips, adcs, rins, rfs, cfs, rf_v, ref, rtop, rbot, cref, volts, normalled):
+    """two inverting inputs back to back, sharing the reference divider between them"""
+    X, YB = 32, YA + 18
+    for Y, up, i in ((YA, True, 0), (YB, False, 1)):
+        ty = Y - 1 if up else Y + 1
+        jack_in(ci, *jacks[i], 8, ty, tips[i], Hn(tips[0]) if normalled and i else "GND")
+        W(ci, (10, ty), (X - 9.5, ty))
+        inverter(ci, MCP6004, "U401", units[i], X, Y, (rins[i], "100k"), (rfs[i], rf_v), tips[i], tips[i] + "_SUM", adcs[i],
+                 plus=ref, cf=(cfs[i], "2.2n"), up=up)
+        W(ci, (X + 4, Y), (X + 8, Y)); L(ci, adcs[i], X + 8, Y, "r")
+    if normalled:
+        W(ci, (15, YA - 1), (15, YB + 3), (10, YB + 3), (10, YB + 2))
+    m = YA + 9
+    W(ci, (X - 3, YA + 1), (X - 4, YA + 1), (X - 4, m), (X - 4, YB - 1), (X - 3, YB - 1))
+    R(ci, *rtop, 18, m - 2.5, "+3.3VA", Hn(ref))
+    R(ci, *rbot, 18, m + 2.5, Hn(ref), "GND")
+    W(ci, (18, m - 1), (18, m), (18, m + 1))
+    C(ci, cref, "100n", 23, m + 2.5, Hn(ref), "GND")
+    W(ci, (18, m), (X - 4, m)); W(ci, (23, m), (23, m + 1))
+    T(ci, 21.5, m - 1.3, volts)
 
-mc.text(G(120), G(28), "Reset and boot", 1.5, True)
-C(mc, "C210", "100n", 122, 36, "NRST", "GND")
-R(mc, "R201", "10k", 130, 36, "BOOT0", "GND")
-R(mc, "R202", "10k", 138, 36, "BOOT1", "GND")
+T(ci, 6, 5, "PITCH 1 AND 2 (1 V/oct): gain -0.39 around 2.06 V. -1..+7 V -> 3.26..0.14 V, 2.87 V at 0 V.", 1.27, True)
+T(ci, 6, 6.2, "Op-amps on 3.3 V: the ADC is safe from +-12 V. PITCH 2 unplugged follows PITCH 1.")
+cv_pair(18, (1, 2), (("J401", "PITCH 1"), ("J402", "PITCH 2")), ("PITCH1_IN", "PITCH2_IN"), ("PITCH1_ADC", "PITCH2_ADC"),
+        ("R401", "R403"), ("R402", "R404"), ("C401", "C402"), "39k", "PITCH_REF", ("R409", "12k"), ("R410", "20k"), "C406", "2.06 V", True)
+T(ci, 6, 49, "PULSE WIDTH CV 1 AND 2: gain -0.33 around 1.24 V. -5..+5 V -> 3.3..0 V, 1.65 V at 0 V.", 1.27, True)
+cv_pair(61, (3, 4), (("J403", "PW CV 1"), ("J404", "PW CV 2")), ("PWCV1_IN", "PWCV2_IN"), ("PWCV1_ADC", "PWCV2_ADC"),
+        ("R405", "R407"), ("R406", "R408"), ("C403", "C404"), "33k", "PW_REF", ("R411", "20k"), ("R412", "12k"), "C407", "1.24 V", False)
 
-mc.text(G(90), G(56), "SWD (ST-Link) and UART (status, calibration)", 1.5, True)
-mc.part("Connector_Generic:Conn_01x05", "J201", "SWD", G(104), G(66),
-        {"1": "+3V3", "2": "SWDIO", "3": "SWCLK", "4": "NRST", "5": "GND"}, fields={"at": (G(102), G(61))})
-mc.part("Connector_Generic:Conn_01x03", "J202", "UART 3.3V", G(128), G(66),
-        {"1": "UART_TX", "2": "UART_RX", "3": "GND"}, fields={"at": (G(126), G(62))})
+# ---- charge DAC
+MX, MY = 70, 18
+T(ci, 54, 5, "CHARGE DAC: sets the ramp slope of each oscillator", 1.27, True)
+T(ci, 54, 6.2, "Internal 2.048 V reference, gain x1. C/D = optional fine ranges.")
+ci.part("Analog_DAC:MCP4728", "U301", "MCP4728", G(MX), G(MY + 1),
+        {"1": "+3V3", "10": "GND", "2": Hn("SCL"), "3": Hn("SDA"), "4": Hn("LDAC"), "5": None,
+         "6": Hn("CHARGE1"), "7": Hn("CHARGE2"), "8": Hn("FINE1"), "9": Hn("FINE2")}, fields=at(MX + 1.5, MY - 3))
+for net, dy in (("SCL", 0), ("SDA", 1), ("LDAC", 2)):
+    W(ci, (MX - 6, MY + dy), (MX - 15, MY + dy)); L(ci, net, MX - 15, MY + dy, "l")
+R(ci, "R301", "4.7k", MX - 13, MY - 4, "+3V3", Hn("SCL")); W(ci, (MX - 13, MY - 2.5), (MX - 13, MY))
+R(ci, "R302", "4.7k", MX - 9, MY - 4, "+3V3", Hn("SDA")); W(ci, (MX - 9, MY - 2.5), (MX - 9, MY + 1))
+for net, dy in (("CHARGE1", 0), ("CHARGE2", 1), ("FINE1", 2), ("FINE2", 3)):
+    W(ci, (MX + 6, MY + dy), (MX + 9, MY + dy)); L(ci, net, MX + 9, MY + dy, "r")
+cap_bank(ci, [("C301", "100n"), ("C302", "10u")], MX + 20, MY + 1, 6, "+3V3")
 
-mc.text(G(90), G(78), "Status LED (blinks while the control loop runs)", 1.5, True)
-R(mc, "R203", "1k", 96, 86, "+3V3", "LED_A")
-mc.part("Device:LED", "D201", "LED", G(108), G(86), {"A": "LED_A", "K": "LED"}, fields={"at": (G(106), G(83))})
-
-# =========================================================================== controls
-ct = Sheet(P, "Controls", "controls.kicad_sch", "Charge DAC, panel pots and sync switch")
-ct.text(G(8), G(8), "MCP4728: ramp charge voltages", 2, True)
-ct.text(G(8), G(10), "Internal 2.048 V reference, gain x1. A/B = OSC1/OSC2 charge,\nC/D = optional fine ranges (R502/R602, not fitted).", 1.27)
-ct.part("Analog_DAC:MCP4728", "U301", "MCP4728", G(30), G(26),
-        {"1": "+3V3", "10": "GND", "2": "SCL", "3": "SDA", "4": "LDAC", "5": None,
-         "6": "CHARGE1", "7": "CHARGE2", "8": "FINE1", "9": "FINE2"}, fields={"at": (G(36), G(20))})
-R(ct, "R301", "4.7k", 8, 36, "+3V3", "SCL")
-R(ct, "R302", "4.7k", 15, 36, "+3V3", "SDA")
-C(ct, "C301", "100n", 42, 36, "+3V3", "GND")
-C(ct, "C302", "10u", 49, 36, "+3V3", "GND")
-
-ct.text(G(64), G(8), "Panel pots (linear, B taper)", 2, True)
-ct.text(G(64), G(10), "Straight into the ADC: 10k is best (100k works with the 100 nF).", 1.27)
+# ---- panel pots
+T(ci, 54, 31, "PANEL POTS: linear (B), straight into the ADC", 1.27, True)
 for i, (ref, net, name) in enumerate((("RV301", "TUNE1", "TUNE 1"), ("RV302", "TUNE2", "TUNE 2"),
                                       ("RV303", "PW_KNOB1", "PW 1"), ("RV304", "PW_KNOB2", "PW 2"))):
-    x = 66 + 16 * i
-    ct.part("Device:R_Potentiometer", ref, "10k B", G(x), G(22), {"1": "+3.3VA", "2": net, "3": "GND"},
-            fields={"at": (G(x) - 13, G(21)), "Panel": name}, desc=name)
-    C(ct, f"C{303 + i}", "100n", x + 6, 32, net, "GND")
+    x, y = 58 + 15 * i, 38
+    ci.part("Device:R_Potentiometer", ref, "10k B", G(x), G(y), {"1": "+3.3VA", "2": Hn(net), "3": "GND"},
+            fields=at(x - 4, y - 0.5), desc=name)
+    T(ci, x + 1.5, y - 2, name, 1.27, True)
+    C(ci, f"C{303 + i}", "100n", x + 3, y + 2.5, Hn(net), "GND")
+    W(ci, (x + 1.5, y), (x + 3, y), (x + 5, y)); W(ci, (x + 3, y), (x + 3, y + 1))
+    L(ci, net, x + 5, y, "r")
 
-ct.text(G(64), G(42), "Sync switch", 2, True)
-ct.text(G(64), G(44), "On = OSC2 hard-synced to OSC1 (PB13, internal pull-up).\nFirmware reads it in a later phase; until then use the 's' key.", 1.27)
-ct.part("Switch:SW_SPST", "SW301", "SYNC 1>2", G(70), G(54), {"1": "SYNC_SW", "2": "GND"}, fields={"at": (G(66), G(50))})
+# ---- saw feedback
+T(ci, 54, 49, "SAW FEEDBACK: the MCU measures the ramp height (Phase 4 calibration)", 1.27, True)
+T(ci, 54, 50.2, "RAMP is 0..5.2 V (dips to about -0.3 V at reset): x0.6 -> 0..3.1 V.")
+for u, rt, rb, y in ((1, "R413", "R414", 58), (2, "R415", "R416", 74)):
+    x, d = 64, f"SAW{u}_DIV"
+    W(ci, (56, y - 3), (x, y - 3), (x, y - 2)); L(ci, f"RAMP{u}", 56, y - 3, "l")
+    R(ci, rt, "22k", x, y - 0.5, Hn(f"RAMP{u}"), Hn(d))
+    W(ci, (x, y + 1), (x, y + 2), (x, y + 3))
+    R(ci, rb, "33k", x, y + 4.5, Hn(d), "GND")
+    follower(ci, MCP6004, "U402", u, x + 13, y + 3, d, f"SAW{u}_ADC")
+    W(ci, (x, y + 2), (x + 10, y + 2))
+    W(ci, (x + 17, y + 3), (x + 21, y + 3)); L(ci, f"SAW{u}_ADC", x + 21, y + 3, "r")
 
-# =========================================================================== inputs
-ip = Sheet(P, "Inputs", "inputs.kicad_sch", "CV inputs (MCP6004 on +3.3VA), saw feedback, sync input")
-ip.text(G(8), G(6), "Inverting front-ends: the op-amp output can't leave 0..3.3 V, so the ADC is safe from +-12 V at the jack.", 1.5, True)
-ip.text(G(8), G(8.5), "Pitch: 100k/39k, gain -0.39, Vref 2.06 V -> -1 V..+7 V maps to 3.26..0.14 V (2.87 V at 0 V). Two-point calibration absorbs the tolerances.\n"
-        "PW CV: 100k/33k, gain -0.33, Vref 1.24 V -> -5..+5 V maps to 3.3..0 V (1.65 V at 0 V).  2.2 nF: about 1.8 kHz low-pass.", 1.27)
+# ---- sync
+SX, SY = 126, 20
+T(ci, SX - 4, 5, "SYNC INPUT: rising edge at the jack -> falling edge at PA15", 1.27, True)
+T(ci, SX - 4, 6.2, "Switches at about 2 V. The diode and the 47k protect\nthe base: +-12 V is safe.")
+jack_in(ci, "J405", "SYNC IN", SX, SY, "SYNC_JACK")
+Rh(ci, "R417", "100k", SX + 8, SY, Hn("SYNC_JACK"), Hn("SYNC_B"))
+W(ci, (SX + 2, SY), (SX + 6.5, SY)); W(ci, (SX + 9.5, SY), (SX + 21, SY))
+R(ci, "R418", "47k", SX + 11, SY + 3.5, Hn("SYNC_B"), "GND"); W(ci, (SX + 11, SY), (SX + 11, SY + 2))
+ci.part("Diode:1N4148", "D401", "1N4148", G(SX + 15), G(SY + 3.5), {"K": Hn("SYNC_B"), "A": "GND"}, rot=270, fields=at(SX + 16, SY + 3))
+W(ci, (SX + 15, SY), (SX + 15, SY + 2))
+ci.part("Transistor_BJT:2N3904", "Q401", "2N3904", G(SX + 23), G(SY), {"B": Hn("SYNC_B"), "E": "GND", "C": Hn("SYNC_IN")}, fields=at(SX + 25, SY - 0.5))
+R(ci, "R419", "10k", SX + 24, SY - 6.5, "+3V3", Hn("SYNC_IN"))
+W(ci, (SX + 24, SY - 2), (SX + 24, SY - 5)); W(ci, (SX + 24, SY - 3.5), (SX + 27, SY - 3.5)); L(ci, "SYNC_IN", SX + 27, SY - 3.5, "r")
 
-def inv_stage(row, unit, jref, jname, jtip, jnormal, rin, rf, cf, rin_v, rf_v, sum_net, ref_net, adc, title):
-    y = 22 + row * 24
-    ip.text(G(8), G(y - 7), title, 1.5, True)
-    jack(ip, jref, jname, 10, y, jtip, jnormal)
-    R(ip, rin, rin_v, 26, y, jtip, sum_net)
-    opamp(ip, MCP6004, "U401", unit, 44, y, ref_net, sum_net, adc)
-    R(ip, rf, rf_v, 58, y, sum_net, adc)
-    C(ip, cf, "2.2n", 66, y, sum_net, adc)
+T(ci, SX - 4, 31, "SYNC SWITCH: on = OSC2 hard-synced to OSC1", 1.27, True)
+T(ci, SX - 4, 32.2, "PB13, internal pull-up. The firmware does not read it yet.")
+ci.part("Switch:SW_SPST", "SW301", "SYNC 1>2", G(SX + 4), G(38), {"1": Hn("GND"), "2": Hn("SYNC_SW")}, fields=at(SX + 4, 35.5, 0.9, just=""))
+PW(ci, "GND", (SX + 2, 38), (SX, 38), (SX, 39)); W(ci, (SX + 6, 38), (SX + 9, 38)); L(ci, "SYNC_SW", SX + 9, 38, "r")
 
-inv_stage(0, 1, "J401", "PITCH 1 (1V/oct)", "PITCH1_IN", "GND", "R401", "R402", "C401", "100k", "39k", "P1_SUM", "PITCH_REF", "PITCH1_ADC", "Pitch 1 (OSC1)")
-inv_stage(1, 2, "J402", "PITCH 2 (1V/oct)", "PITCH2_IN", "PITCH1_IN", "R403", "R404", "C402", "100k", "39k", "P2_SUM", "PITCH_REF", "PITCH2_ADC", "Pitch 2 (OSC2): unplugged, it follows PITCH 1")
-inv_stage(2, 3, "J403", "PW CV 1", "PWCV1_IN", "GND", "R405", "R406", "C403", "100k", "33k", "W1_SUM", "PW_REF", "PWCV1_ADC", "Pulse width CV 1")
-inv_stage(3, 4, "J404", "PW CV 2", "PWCV2_IN", "GND", "R407", "R408", "C404", "100k", "33k", "W2_SUM", "PW_REF", "PWCV2_ADC", "Pulse width CV 2")
-opamp_power(ip, MCP6004, "U401", 86, 22, "+3.3VA", "GND")
-C(ip, "C405", "100n", 94, 22, "+3.3VA", "GND")
+# ---- supplies, spare halves
+T(ci, SX - 4, 49, "OP-AMP SUPPLIES", 1.27, True)
+supply(ci, MCP6004, "U401", SX, 57, "+3.3VA", "GND", ("C405",))
+supply(ci, MCP6004, "U402", SX + 16, 57, "+3.3VA", "GND", ("C408",))
+T(ci, SX - 4, 67, "UNUSED HALVES", 1.27, True)
+for k, u in enumerate((3, 4)):
+    follower(ci, MCP6004, "U402", u, SX + 4 + 16 * k, 74, "GND", f"U402{'CD'[k]}_OUT")
 
-ip.text(G(84), G(36), "References (from +3.3VA)", 1.5, True)
-R(ip, "R409", "12k", 86, 44, "+3.3VA", "PITCH_REF")
-R(ip, "R410", "20k", 86, 54, "PITCH_REF", "GND")
-C(ip, "C406", "100n", 94, 54, "PITCH_REF", "GND")
-R(ip, "R411", "20k", 104, 44, "+3.3VA", "PW_REF")
-R(ip, "R412", "12k", 104, 54, "PW_REF", "GND")
-C(ip, "C407", "100n", 112, 54, "PW_REF", "GND")
-ip.text(G(84), G(60), "PITCH_REF = 3.3 x 20/32 = 2.06 V\nPW_REF = 3.3 x 12/32 = 1.24 V", 1.27)
-
-ip.text(G(124), G(15), "Saw feedback to the ADC (Phase 4 amplitude calibration)", 1.5, True)
-ip.text(G(124), G(17), "RAMP is 0..5.2 V (dips to about -0.3 V at reset): x0.6 -> 0..3.1 V.", 1.27)
-for i, (u, rt, rb, ramp, div, adc) in enumerate(((1, "R413", "R414", "RAMP1", "SAW1_DIV", "SAW1_ADC"),
-                                                  (2, "R415", "R416", "RAMP2", "SAW2_DIV", "SAW2_ADC"))):
-    y = 30 + 22 * i
-    R(ip, rt, "22k", 128, y - 4, ramp, div)
-    R(ip, rb, "33k", 128, y + 6, div, "GND")
-    opamp(ip, MCP6004, "U402", u, 146, y, div, adc, adc)
-for u in (3, 4):
-    opamp(ip, MCP6004, "U402", u, 146, 74 + 14 * (u - 3), "GND", f"U402{'CD'[u - 3]}_OUT", f"U402{'CD'[u - 3]}_OUT")
-ip.text(G(138), G(68), "Spare halves: wired as followers to GND", 1.27)
-opamp_power(ip, MCP6004, "U402", 104, 22, "+3.3VA", "GND")
-C(ip, "C408", "100n", 112, 22, "+3.3VA", "GND")
-
-ip.text(G(84), G(72), "Sync input (rising edge at the jack -> falling edge at PA15)", 1.5, True)
-ip.text(G(84), G(74), "Switches at about 2 V. Base clamped by the 1N4148 and the 47k: +-12 V is safe.", 1.27)
-jack(ip, "J405", "SYNC IN", 86, 84, "SYNC_JACK")
-R(ip, "R417", "100k", 100, 84, "SYNC_JACK", "SYNC_B")
-R(ip, "R418", "47k", 108, 90, "SYNC_B", "GND")
-ip.part("Diode:1N4148", "D401", "1N4148", G(116), G(92), {"K": "SYNC_B", "A": "GND"}, fields={"at": (G(114), G(89))})
-ip.part("Transistor_BJT:2N3904", "Q401", "2N3904", G(126), G(86), {"B": "SYNC_B", "E": "GND", "C": "SYNC_IN"})
-R(ip, "R419", "10k", 134, 80, "+3V3", "SYNC_IN")
+ci.shift(0, G(2))
 
 # =========================================================================== oscillators
 def osc(n):
     b = 500 + 100 * (n - 1)      # reference block: 5xx / 6xx
-    s = Sheet(P, f"OSC{n}", f"osc{n}.kicad_sch", f"OSC{n}: ramp core and outputs (TL074 on +-12 V)")
+    s = Sheet(P, f"OSC{n}", f"osc{n}.kicad_sch", f"OSC{n}: ramp core and outputs", outs=(f"RAMP{n}",))
     r = lambda i: f"R{b + i}"
     u = f"U{b + 1}"
-    s.text(G(8), G(6), f"OSC{n} ramp core: charge DAC -> inverter x-2 -> integrator with reset -> saw output", 1.5, True)
-    s.text(G(8), G(8.5), "Use a genuine TL074/TL084: the integrator must slew about 5 V within the 1.5 us reset (>= 5 V/us).", 1.27)
+    vc, isum, ramp, base = f"VC{n}", f"INT{n}_SUM", f"RAMP{n}", f"RST{n}_B"
+    T(s, 6, 5, "RAMP CORE: charge voltage -> inverter x-2 -> integrator, reset by the MCU pulse -> saw output", 1.27, True)
+    T(s, 6, 6.2, "Use a genuine TL074/TL084: the integrator must fall about 5 V within the 1.5 us reset.")
 
-    y = 22
-    s.text(G(8), G(y - 6), "Inverter, gain -2: Vc = -2 x charge", 1.27, True)
-    R(s, r(1), "10k", 12, y, f"CHARGE{n}", f"INV{n}_SUM")
-    R(s, r(2), "160k", 20, y, f"FINE{n}", f"INV{n}_SUM", dnp=True)
-    opamp(s, TL074, u, 1, 38, y, "GND", f"INV{n}_SUM", f"VC{n}")
-    R(s, r(3), "20k", 52, y, f"INV{n}_SUM", f"VC{n}")
-    s.text(G(8), G(y + 8), f"{r(2)}: optional 16x finer low range from DAC {'CD'[n - 1]} (not fitted).", 1.0)
+    # inverter: its output (y = 23) runs straight into the integrator's input resistor
+    inverter(s, TL074, u, 1, 22, 23, (r(1), "10k"), (r(3), "20k"), f"CHARGE{n}", f"INV{n}_SUM", vc)
+    W(s, (12.5, 22), (11, 22)); L(s, f"CHARGE{n}", 11, 22, "l")
+    Rh(s, r(2), "160k", 14, 26, Hn(f"FINE{n}"), Hn(f"INV{n}_SUM"), dnp=True)
+    W(s, (12.5, 26), (11, 26)); L(s, f"FINE{n}", 11, 26, "l")
+    W(s, (15.5, 26), (17, 26), (17, 22))
+    T(s, 7, 28, f"{r(2)}: optional 16x finer low range,\nnot fitted.", 1.0)
 
-    s.text(G(66), G(y - 6), "Integrator: ramp from 0 to about 5.2 V, reset by the MCU pulse", 1.27, True)
-    R(s, r(4), "18k", 70, y, f"VC{n}", f"INT{n}_SUM")
-    opamp(s, TL074, u, 2, 88, y, "GND", f"INT{n}_SUM", f"RAMP{n}")
-    s.part("Device:C", f"C{b + 1}", "2.2n C0G", G(102), G(y), {"1": f"RAMP{n}", "2": f"INT{n}_SUM"},
-           desc="C0G/NP0 or film: X7R changes with voltage and bends the ramp")
-    s.part("Transistor_BJT:2N3904", f"Q{b + 1}", "2N3904", G(112), G(y), {"C": f"RAMP{n}", "E": f"INT{n}_SUM", "B": f"RST{n}_B"})
-    R(s, r(5), "1k", 122, y - 4, f"RESET{n}", f"RST{n}_B")
-    R(s, r(6), "10k", 122, y + 6, f"RST{n}_B", "GND")
-    s.text(G(66), G(y + 12), f"Q{b + 1}: emitter at the virtual ground, so a 3.3 V pin can switch it.", 1.0)
+    # integrator: capacitor above the op-amp, reset transistor above the capacitor
+    X, Y = 44, 24
+    opamp(s, TL074, u, 2, X, Y, Hn("GND"), Hn(isum), Hn(ramp), True)
+    PW(s, "GND", (X - 3, Y + 1), (X - 3, Y + 1.5))
+    Rh(s, r(4), "18k", X - 9, Y - 1, Hn(vc), Hn(isum))
+    W(s, (26, Y - 1), (X - 10.5, Y - 1)); W(s, (X - 7.5, Y - 1), (X - 5, Y - 1), (X - 3, Y - 1))
+    Ch(s, f"C{b + 1}", "2.2n C0G", X, Y - 5, Hn(isum), Hn(ramp), desc="C0G/NP0 or film: X7R changes with voltage and bends the ramp")
+    W(s, (X - 5, Y - 1), (X - 5, Y - 5), (X - 1.5, Y - 5)); W(s, (X + 1.5, Y - 5), (X + 5, Y - 5), (X + 5, Y))
+    s.part("Transistor_BJT:2N3904", f"Q{b + 1}", "2N3904", G(X), G(Y - 10), {"E": Hn(isum), "C": Hn(ramp), "B": Hn(base)},
+           rot=270, fields=at(X + 1.7, Y - 11.4, 0.9))
+    W(s, (X - 5, Y - 5), (X - 5, Y - 9), (X - 2, Y - 9)); W(s, (X + 2, Y - 9), (X + 5, Y - 9), (X + 5, Y - 5))
+    Rh(s, r(5), "1k", X - 5, Y - 13, Hn(f"RESET{n}"), Hn(base))
+    W(s, (X - 6.5, Y - 13), (X - 9, Y - 13)); L(s, f"RESET{n}", X - 9, Y - 13, "l")
+    W(s, (X - 3.5, Y - 13), (X, Y - 13), (X + 8, Y - 13)); W(s, (X, Y - 13), (X, Y - 12))
+    R(s, r(6), "10k", X + 8, Y - 11.5, Hn(base), "GND")
+    T(s, X - 6, Y + 5, f"The emitter of Q{b + 1} sits at the virtual ground,\nso a 3.3 V pin can switch it.", 1.0)
+    # ramp: straight on to the saw stage, and out to the feedback buffer
+    W(s, (X + 3, Y), (X + 5, Y), (59.5, Y))
+    W(s, (X + 7, Y), (X + 7, Y - 3), (X + 8, Y - 3)); L(s, ramp, X + 8, Y - 3, "r")
 
-    def out_stage(y, unit, uref, base, inp, sum_, amp, outn, jref, jname, rin, rf, roff, title, note):
-        s.text(G(8), G(y - 7), title, 1.27, True)
-        R(s, f"R{base}", rin, 12, y, inp, sum_)
-        R(s, f"R{base + 2}", roff, 20, y, "-12V", sum_)
-        opamp(s, TL074, uref, unit, 38, y, "GND", sum_, amp)
-        R(s, f"R{base + 1}", rf, 52, y, sum_, amp)
-        R(s, f"R{base + 3}", "1k", 60, y, amp, outn)
-        jack(s, jref, jname, 70, y, outn, None)
-        s.text(G(8), G(y + 8), note, 1.0)
+    def out_stage(Y, unit, uref, k, inp, jref, name, rf, roff, title):
+        X, key = 69, name.replace(" ", "")
+        T(s, 57, Y - 9, title, 1.27, True)
+        inverter(s, TL074, uref, unit, X, Y, (r(k), "10k"), (r(k + 1), rf), inp, key + "_SUM", key + "_AMP")
+        Rh(s, r(k + 2), roff, X - 8, Y + 3, "-12V", Hn(key + "_SUM"))
+        W(s, (X - 6.5, Y + 3), (X - 5, Y + 3), (X - 5, Y - 1))
+        Rh(s, r(k + 3), "1k", X + 8, Y, Hn(key + "_AMP"), Hn(key + "_OUT"))
+        W(s, (X + 4, Y), (X + 6.5, Y)); W(s, (X + 9.5, Y), (X + 12, Y))
+        s.part(JACK, jref, name, G(X + 14), G(Y), {"S": "GND", "T": Hn(key + "_OUT"), "TN": None}, rot=180,
+               fields=at(X + 17, Y - 0.5), desc=JACK_DESC)
+        if inp != ramp:
+            W(s, (X - 9.5, Y - 1), (X - 12, Y - 1)); L(s, inp, X - 12, Y - 1, "l")
 
-    out_stage(48, 3, u, b + 7, f"RAMP{n}", f"SAW{n}_SUM", f"SAW{n}_AMP", f"SAW{n}_OUT", f"J{b + 1}", f"SAW {n}",
-              "10k", "20k", "47k", "Saw output: 5.1 V - 2 x RAMP (falling saw, 10 Vpp)",
-              "-12 V x 20k/47k = +5.1 V offset.")
-    out_stage(72, 4, u, b + 11, f"PULSE{n}", f"PUL{n}_SUM", f"PUL{n}_AMP", f"PULSE{n}_OUT", f"J{b + 2}", f"PULSE {n}",
-              "10k", "30k", "75k", "Pulse output: 0 / 3.3 V logic -> +4.8 / -5.1 V",
-              "Inverted: the firmware can flip the timer polarity if needed.")
-    out_stage(96, n, "U701", b + 15, f"SUB{n}", f"SUB{n}_SUM", f"SUB{n}_AMP", f"SUB{n}_OUT", f"J{b + 3}", f"SUB {n}",
-              "10k", "30k", "75k", "Sub output (square, one octave down): same stage, in U701 (shared)",
-              "U701: A = SUB 1, B = SUB 2, C/D spare.")
+    out_stage(25, 3, u, 7, ramp, f"J{b + 1}", f"SAW {n}", "20k", "47k", "SAW: 5.1 V - 2 x RAMP (falling, 10 Vpp)")
+    out_stage(45, 4, u, 11, f"PULSE{n}", f"J{b + 2}", f"PULSE {n}", "30k", "75k", "PULSE: 0 / 3.3 V -> +4.8 / -5.1 V (inverted)")
+    out_stage(65, n, "U701", 15, f"SUB{n}", f"J{b + 3}", f"SUB {n}", "30k", "75k", "SUB: one octave down, same stage (U701 is shared by both oscillators)")
 
-    s.text(G(96), G(44), "Supply decoupling, at the chip", 1.27, True)
-    opamp_power(s, TL074, u, 100, 54, "+12V", "-12V")
-    C(s, f"C{b + 2}", "100n", 108, 50, "+12V", "GND")
-    C(s, f"C{b + 3}", "100n", 108, 60, "GND", "-12V")
+    T(s, 100, 16, "OP-AMP SUPPLIES", 1.27, True)
+    supply(s, TL074, u, 104, 25, "+12V", "-12V", (f"C{b + 2}", f"C{b + 3}"))
     if n == 1:
-        opamp_power(s, TL074, "U701", 122, 54, "+12V", "-12V")
-        C(s, "C701", "100n", 130, 50, "+12V", "GND")
-        C(s, "C702", "100n", 130, 60, "GND", "-12V")
-        for k, unit in enumerate((3, 4)):
-            opamp(s, TL074, "U701", unit, 108, 80 + 12 * k, "GND", f"U701{'CD'[k]}_OUT", f"U701{'CD'[k]}_OUT")
-        s.text(G(98), G(72), "U701 spare halves: followers to GND\n(room for a mix output later)", 1.0)
-    s.text(G(96), G(110), f"RAMP{n} also goes to the saw feedback buffer (Inputs sheet).", 1.0)
+        supply(s, TL074, "U701", 122, 25, "+12V", "-12V", ("C701", "C702"))
+        T(s, 100, 38, "UNUSED HALVES OF U701 (room for a mix output)", 1.27, True)
+        for k in (0, 1):
+            follower(s, TL074, "U701", 3 + k, 108 + 18 * k, 45, "GND", f"U701{'CD'[k]}_OUT")
+    s.shift(0, G(2))
 
 osc(1)
 osc(2)
 
-from kisch import q, uid
-ROOT_NOTES = [
-    (30.48, 22.86, 2.5, "Dual Juno-style DCO, Eurorack module (draft)"),
-    (30.48, 30.48, 1.27,
-     "Generated by hardware/scripts/gen_module.py: edit the script, not these files.\n"
-     "Firmware pin map: vco/inc/config.h. Breadboard ramp core (Phase 3): git commit 7a4f4dc.\n"
-     "Footprints are not assigned yet (SMD or THT is a PCB-phase decision)."),
-    (30.48, 120.65, 1.27,
-     "Panel: jacks PITCH 1, PITCH 2 (normalled to 1), PW CV 1, PW CV 2, SYNC IN,\n"
-     "SAW 1, PULSE 1, SUB 1, SAW 2, PULSE 2, SUB 2. Pots TUNE 1, TUNE 2, PW 1, PW 2. Switch SYNC 1>2.\n\n"
-     "Rails: +-12 V (ramp cores, outputs), +5 V (only feeds the 3.3 V regulator),\n"
-     "+3V3 (MCU, DAC, sync pull-up), +3.3VA (VDDA, CV op-amps, pots, references).\n\n"
-     "Not drawn yet: jack protection beyond the inverting front-ends, glide / mix output (Phase 6)."),
-]
-P.root_text = [f'(text {q(s)} (exclude_from_sim no) (at {x} {y} 0) (effects (font (size {sz} {sz}){" bold" if sz > 2 else ""}) (justify left top)) (uuid "{uid("root", s[:20])}"))'
-               for x, y, sz, s in ROOT_NOTES]
+# =========================================================================== root page
+P.root_pos = {"Controls and inputs": (24, 22), "MCU": (68, 22), "OSC1": (112, 22), "OSC2": (112, 36), "Power": (24, 50)}
+P.root_text = [f'(text {q(t)} (exclude_from_sim no) (at {G(x)} {G(y)} 0) (effects (font (size {sz} {sz})) (justify left top)) (uuid "{uid("root", t[:20])}"))'
+               for x, y, sz, t in [
+    (12, 8, 2.5, "Dual Juno-style DCO, Eurorack module (draft)"),
+    (12, 11, 1.27, "Labels with the same name are connected. Supplies are connected on every sheet.\n"
+                   "Generated by hardware/scripts/gen_module.py: edit the script, not these files.\n"
+                   "Firmware pin map: vco/inc/config.h. Footprints are not assigned yet (SMD or THT is a PCB-phase decision)."),
+    (68, 56, 1.27, "Panel: jacks PITCH 1, PITCH 2 (normalled to 1), PW CV 1, PW CV 2, SYNC IN, SAW 1, PULSE 1, SUB 1, SAW 2, PULSE 2, SUB 2.\n"
+                   "Pots TUNE 1, TUNE 2, PW 1, PW 2. Switch SYNC 1>2.\n\n"
+                   "Rails: +-12 V (ramp cores, outputs), +5 V (only feeds the 3.3 V regulator),\n"
+                   "+3V3 (MCU, DAC, sync pull-up), +3.3VA (VDDA, CV op-amps, pots, references).\n\n"
+                   "Not drawn yet: jack protection beyond the inverting inputs, glide / mix output (Phase 6)."),
+]]
 P.write(OUT)
 print("written to", os.path.abspath(OUT))
