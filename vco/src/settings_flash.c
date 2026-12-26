@@ -15,7 +15,10 @@ _Static_assert(sizeof(settings_t) % 4 == 0, "settings are written as words");
 int settings_load(settings_t *s)
 {
     memcpy(s, (const void *)SETTINGS_FLASH_ADDR, sizeof *s);
-    return settings_valid(s);
+    if (settings_valid(s) || settings_from_v1((const void *)SETTINGS_FLASH_ADDR, s))
+        return 1;
+    memset(s, 0, sizeof *s);
+    return 0;
 }
 
 int settings_erase(void)

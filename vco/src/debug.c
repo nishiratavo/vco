@@ -56,7 +56,7 @@ int debug_getc(void)
 static void put(char c)
 {
     while (!(USART1->SR & USART_SR_TXE))
-        ;
+        debug_waiting();
     USART1->DR = (uint8_t)c;
 }
 

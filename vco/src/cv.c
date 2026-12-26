@@ -26,7 +26,12 @@ static void process(const uint16_t *half)
             sum += half[s * CV_COUNT + ch];
         raw16[ch] = (uint16_t)(sum << SCALE_SHIFT_TO_16BIT);
     }
-    cv_frame_ready(raw16);
+    uint16_t saw_max[2] = {0, 0};
+    for (int s = 0; s < CV_OVERSAMPLE; s++)
+        for (int i = 0; i < 2; i++)
+            if (half[s * CV_COUNT + CV_SAW1 + i] > saw_max[i])
+                saw_max[i] = half[s * CV_COUNT + CV_SAW1 + i];
+    cv_frame_ready(raw16, saw_max);
 }
 
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *h)

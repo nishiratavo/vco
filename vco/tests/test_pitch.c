@@ -196,18 +196,6 @@ static void test_settings(void)
     CHECK(!settings_valid(&bad), "erased flash is not valid");
 }
 
-static void test_charge(void)
-{
-    /* charge code proportional to frequency: one octave up doubles it */
-    uint32_t pmax = pitch_to_period(PITCH_MAX);
-    uint32_t k = 4095u * pmax;
-    uint16_t top = dco_charge_code(pmax, k, 4095);
-    uint16_t oct_down = dco_charge_code(pitch_to_period(PITCH_MAX - PITCH_OCTAVE), k, 4095);
-    CHECK(top == 4095, "top %u", top);
-    CHECK(abs(oct_down - 2048) <= 1, "octave down %u", oct_down);
-    CHECK(dco_charge_code(pmax / 2, k, 4095) == 4095, "clamped");
-}
-
 static void test_pw(void)
 {
     uint16_t zero = pw_cv_zero();
@@ -290,7 +278,6 @@ int main(void)
     test_period();
     test_dco_regs();
     test_cv();
-    test_charge();
     test_pw();
     test_settings();
     test_debounce();

@@ -184,9 +184,20 @@ Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core
 - Feed the charge voltage from a pot first, then from the MCP4728 (`make FW=B` or `FW=C`).
 - *Done when:* the saw stays clean, and its amplitude stays within about ±5% over the range.
 
-### Phase 4: Amplitude tracking and calibration
-- Read the saw peaks on PB0/PB1 through a divider, and auto-calibrate a correction table per
-  octave (C&P keeps a similar ramp table).
+### Phase 4: Amplitude tracking and calibration 🟡 (firmware written, not tested on hardware)
+- [x] `a` key: for each oscillator, plays C2..C10, measures the ramp height on PB0/PB1 and searches
+  the DAC code that gives 5.0 V. Nine codes per oscillator are stored in flash and interpolated
+  against the nominal code, which is exact for any scale + offset error (`ramp.c`).
+- [x] Height = the highest of many ADC samples (they are not synchronous with the ramp), so the
+  slow reset edge of the MCP6004 buffer does not matter. The buffer clips at 5.5 V of ramp.
+- [x] Below DAC code 128 the output alternates between two codes at 2 kHz, for 1/16 step
+  resolution without the optional fine DAC channels (one step is 7 % of the height at C2).
+- [x] The DAC is also updated while a status line is being printed (it used to pause for ~20 ms).
+- [x] Host tests with a simulated ramp core (parts ±12 %, offset ±9 mV, noise, clipping, slow
+  buffer): within 1 % from C2 to C10; without calibration up to 86 % too tall at C2.
+- [ ] Check on hardware: needs steps 8 to 12 of the breadboard guide.
+- [ ] Glides: the DAC changes at 2 kHz, the timers at the next period start. Check on the scope for
+  bumps in the height.
 - *Done when:* the amplitude is flat across octaves after calibration, and glides cause no bumps.
 
 ### Phase 5: Eurorack I/O

@@ -3,7 +3,9 @@
  *
  * TIM3 triggers a scan of all channels at CV_TRIGGER_HZ; DMA fills a
  * circular buffer; every CV_OVERSAMPLE scans the readings are averaged and
- * cv_frame_ready() is called from the DMA interrupt (at CONTROL_HZ).
+ * cv_frame_ready() is called from the DMA interrupt (at CONTROL_HZ). The
+ * saw feedback channels change much faster, so for them the highest single
+ * sample of the frame is passed too.
  */
 #ifndef CV_H
 #define CV_H
@@ -28,7 +30,7 @@ enum {
 void cv_init(void);
 
 /* Implemented by the application. raw16[i] is 0..65520 (12-bit average
- * scaled up to 16 bits). Called in interrupt context. */
-void cv_frame_ready(const uint16_t raw16[CV_COUNT]);
+ * scaled up to 16 bits); saw_max is 0..4095. Called in interrupt context. */
+void cv_frame_ready(const uint16_t raw16[CV_COUNT], const uint16_t saw_max[2]);
 
 #endif

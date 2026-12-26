@@ -34,15 +34,4 @@ static inline uint32_t dco_regs_period(const dco_regs_t *r)
     return ((uint32_t)r->psc + 1) * ((uint32_t)r->arr + 1);
 }
 
-/*
- * Ramp charge voltage for a constant ramp amplitude: proportional to the
- * frequency, i.e. k / period. k sets the scale (k = full_scale * period at
- * which the DAC reaches full_scale). Clamped to max_code.
- */
-static inline uint16_t dco_charge_code(uint32_t period, uint32_t k, uint16_t max_code)
-{
-    uint32_t code = (k + period / 2) / period;
-    return code > max_code ? max_code : (uint16_t)code;
-}
-
 #endif

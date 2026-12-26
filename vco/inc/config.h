@@ -78,6 +78,14 @@
 /* ---- Oscillator core ---------------------------------------------------- */
 #define RAMP_RESET_NS      1500     /* discharge pulse width */
 
+/* Ramp height the calibration (key a) aims for. The parts give 5.2 V at
+ * nominal; 5.0 V leaves the DAC room for tolerances. The feedback clips at
+ * 3.3 V / RAMP_FB_RATIO = 5.5 V. */
+#define RAMP_TARGET_V      5.0
+#define RAMP_FB_RATIO      (33.0 / (22.0 + 33.0))   /* R413/R414, R415/R416 */
+/* Below this DAC code, alternate between two codes for finer steps */
+#define RAMP_DITHER_BELOW  128u
+
 /* ---- Pulse width (Q16 duty: 65536 = 100 %) ------------------------------ */
 #define PW_KNOB_MIN        32768u   /* 50 %: knob fully down */
 #define PW_KNOB_MAX        62259u   /* 95 %: knob fully up */

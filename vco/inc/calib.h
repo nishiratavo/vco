@@ -12,7 +12,8 @@
 #include "cv.h"
 #include "settings.h"
 
-/* Calibration from the CV_ADC_* front-end values in config.h */
+/* Pitch calibration from the CV_ADC_* front-end values in config.h; the
+ * ramp calibration is left alone. */
 void calib_defaults(settings_t *s);
 
 /* Load from flash, or fall back to the defaults. Prints which. */

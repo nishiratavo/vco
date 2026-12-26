@@ -40,7 +40,9 @@ e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
 |---|---|
 | `c` | Calibrate the pitch input: apply 1 V, Enter, apply 3 V, Enter. Saved to flash. |
 | `i` | Show the calibration in use |
-| `d` | Erase the stored calibration, go back to the defaults |
+| `a` | Calibrate the ramp heights: plays C2 to C10 on both oscillators, about 15 s, saved to flash. Needs the DAC and the saw feedback (PB0, PB1). |
+| `r` | Show the measured ramp heights in the status line on / off |
+| `d` | Erase the stored calibrations (pitch and ramp), go back to the defaults |
 | `s` | Hard sync OSC2 to OSC1 on / off (after a reset it follows the sync switch) |
 | `x` | External sync of OSC1 from PA15 on / off (off after a reset) |
 | `p` | Pause / resume the status line |

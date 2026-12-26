@@ -139,7 +139,7 @@ column(s, 5, 39,
         "* Adapter RX goes to PA9 and adapter TX to PA10 (crossed).",
         "* Set both TUNE pots to the middle, then ask me to flash firmware A."]),
     ("Test the start-up", [
-        "* The boot message says 'vco phase 2' and 'calibration loaded from flash'.",
+        "* The boot message says 'vco phase 4, firmware A' and 'calibration loaded from flash'.",
         "* The status line updates and the LED changes once a second.",
         "* 'pp' stays below about 60 with the pots still.",
         "PA4 to PA7 are still open, so the pw values wander. That is normal until step 2."]),
@@ -502,7 +502,7 @@ column(s, 63, y + 2,
         "Slanted edges of several us: a slow TL074 (step 7)."]), width=70)
 
 # =========================================================================== 12 saw feedback
-s = page(12, "saw feedback to the ADC", WAIT, "B or C (nothing reads it yet)")
+s = page(12, "saw feedback to the ADC", WAIT, "B or C, phase 4 version")
 for x, uu, rt, rb, ramp, pin in ((22, 1, "R413", "R414", "RAMP1", "PB0"), (66, 2, "R415", "R416", "RAMP2", "PB1")):
     y = 14
     W(s, (x - 8, y - 3), (x, y - 3), (x, y - 2)); L(s, ramp, x - 8, y - 3, "l")
@@ -523,14 +523,16 @@ column(s, 5, 34,
         "* The same for RAMP2 and pin 7.",
         "* Then connect pin 1 to PB0 and pin 7 to PB1. The pitch and the ramps must not change."]))
 column(s, 63, 34,
-    ("Notes", [
-        "The firmware that reads PB0 and PB1 is Phase 4 and does not exist yet. This step only proves the circuit is safe and accurate.",
-        "The height is only right while RAMP is below about 5.5 V. Above that the buffer stops at 3.3 V, which protects the pin."]),
-    ("Heights at oct 9", [
-        "RAMP1 top ________ V     pin 1 top ________ V   (x 0.60)",
-        "RAMP2 top ________ V     pin 7 top ________ V   (x 0.60)"]),
-    ("After this step", [
-        "Send me the two height tables (steps 8 and 10) and anything that did not match. That is the starting point for Phase 4."]), width=70)
+    ("Test the ramp calibration", [
+        "* The boot message says 'vco phase 4'. If not, ask me to flash it.",
+        "* Press r: the status line shows 'ramp' for each oscillator, within about 0.2 V of the scope at oct 9.",
+        "* Press a and wait about 15 s. Every line should say about 5.000 V, and the end 'saved to flash'.",
+        "* On the scope, RAMP stays at about 5 V from oct 3 to oct 10, for both oscillators.",
+        "* Glide with the PITCH pot: no jumps in the height."]),
+    ("If it fails", [
+        "'No ramp on the feedback pin': check U402 and the wire to PB0 or PB1.",
+        "'Too tall even with the DAC at 0', oct 2 to 4 only: op-amp or ground offset. Send me the numbers.",
+        "'Ramp' stops at 5.5 V: the buffer is at 3.3 V, its limit, which protects the pin."]), width=70)
 
 # =========================================================================== checks and export
 def intended(sheet):

@@ -9,6 +9,9 @@
 #include <stdint.h>
 
 void debug_init(void);
+/* Called over and over while output waits for the UART (a status line takes
+ * ~20 ms). Implemented by the application. */
+void debug_waiting(void);
 void debug_str(const char *s);
 int debug_getc(void);   /* next received character, or -1 if none */
 void debug_u32(uint32_t v);

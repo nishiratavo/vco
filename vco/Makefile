@@ -62,7 +62,7 @@ LDFLAGS     = $(ARCH) -specs=nano.specs -specs=nosys.specs -nostartfiles \
               -L$(BASE)/linker -T$(BASE)/linker/STM32F1xx/$(DEVICE).ld \
               -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/vco.map
 
-HOST_SRC    = tests/test_pitch.c src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c src/debounce.c
+HOST_SRC    = src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c src/debounce.c src/ramp.c
 
 .PHONY: all all-fw test flash clean
 .DELETE_ON_ERROR:
@@ -92,12 +92,14 @@ $(LIB)/startup.o: $(STARTUP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ARCH) -I$(BASE)/startup -Wa,--defsym,CALL_ARM_SYSTEM_INIT=1 -c $< -o $@
 
-test: $(BUILD)/host/test_pitch
-	$<
+HOST_TESTS  = $(BUILD)/host/test_pitch $(BUILD)/host/test_ramp
 
-$(BUILD)/host/test_pitch: $(HOST_SRC) $(wildcard inc/*.h)
+test: $(HOST_TESTS)
+	@for t in $^; do echo $$t; $$t || exit 1; done
+
+$(HOST_TESTS): $(BUILD)/host/%: tests/%.c $(HOST_SRC) $(wildcard inc/*.h)
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -O2 -Wall -Wextra -Iinc $(FW_FLAGS) $(HOST_SRC) -lm -o $@
+	$(HOSTCC) -std=c11 -O2 -Wall -Wextra -Iinc $(FW_FLAGS) $< $(HOST_SRC) -lm -o $@
 
 src/pitch_table.c: scripts/gen_pitch_table.py
 	python3 $< > $@
