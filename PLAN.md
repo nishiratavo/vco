@@ -165,7 +165,7 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
 - [ ] Optionally, VREFINT correction (would show whether the leftover noise is VDDA).
 - *Done when:* with a bench supply, the scope or a tuner shows ±1–2 cents across 8 octaves.
 
-### Phase 2: Timer outputs complete ✅ (checked on hardware, except the sync switch)
+### Phase 2: Timer outputs complete ✅ (checked on hardware)
 - [x] PW knobs (PA4/PA5, 50–95 %) plus PW CV (PA6/PA7, 10 %/V, sum limited to 5–95 %).
 - [x] Hard sync of OSC2 to OSC1 (`s` key): TIM4 slave reset from ITR0. TIM1's trigger output is
   OC1REF (the reset pulse), not the update event, which `dco_apply()` masks while writing.
@@ -174,7 +174,7 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
 - [x] External sync input circuit (switches at about 2 V, protects PA15 from ±12 V):
   jack → 100k → base of a 2N3904; 47k and a 1N4148 (cathode to base) from base to GND;
   emitter to GND; collector to PA15 with 10k to 3.3 V.
-- [ ] Sync switch on PB13 (OSC2 to OSC1), debounced. Written, not tested on hardware yet.
+- [x] Sync switch on PB13 (OSC2 to OSC1), debounced.
 - [x] Build variants for what is wired up: `make FW=A|B|C` (see README).
 - *Done when:* the scope shows all outputs locked together, with no glitches under PWM and sync.
 
