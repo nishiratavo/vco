@@ -34,7 +34,7 @@ void board_init(void)
     HAL_Init();
     clock_init();
 
-    /* SWD only: frees PA15, PB3, PB4 (JTAG pins) for later use */
+    /* SWD only: frees PA15, PB3, PB4 (JTAG pins) for the 74HC4051 */
     __HAL_RCC_AFIO_CLK_ENABLE();
     __HAL_AFIO_REMAP_SWJ_NOJTAG();
 
@@ -62,6 +62,22 @@ void board_led(int on)
 {
     /* PC13 LED is active low */
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+}
+
+void board_mux_init(void)
+{
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    board_mux_select(0);
+    GPIO_InitTypeDef g = {0};
+    g.Pin = GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5;
+    g.Mode = GPIO_MODE_OUTPUT_PP;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &g);
+}
+
+void board_mux_select(unsigned channel)
+{
+    GPIOB->BSRR = ((channel & 7u) << 3) | ((~channel & 7u) << (16 + 3));
 }
 
 int board_sync_switch(void)

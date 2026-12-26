@@ -1,5 +1,5 @@
 /*
- * calib.h - two-point pitch CV calibration over the serial port.
+ * calib.h - two-point pitch CV calibration and FM zero over the serial port.
  *
  * Apply 1.000 V, press Enter; apply 3.000 V, press Enter. The 1 V/oct gain
  * and the 0 V offset are computed from the two readings (as in Plaits and
@@ -20,6 +20,7 @@ void calib_defaults(settings_t *s);
 void calib_load(settings_t *s);
 
 void calib_start(void);
+void calib_start_fm_zero(void);   /* z key: nothing plugged into FM 1 and FM 2 */
 int calib_active(void);
 
 /* Main loop: c is the received character or -1. Applies the new

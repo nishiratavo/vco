@@ -263,7 +263,7 @@ static void test_debounce(void)
 static void test_front_end(void)
 {
     CHECK(CV_ADC_V_AT_0V >= 0.0 && CV_ADC_V_AT_0V < 3.3, "0 V in range");
-#if HW_FW == HW_FW_C
+#if HW_INPUT_STAGES
     double at0 = CV_ADC_V_AT_0V, per = CV_ADC_V_PER_V;
     double want = HW_PITCH_RF_K == 39 ? 2.867 : HW_PITCH_RF_K == 33 ? 2.743 : at0;
     CHECK(fabs(at0 - want) < 0.001, "pitch input at 0 V: %.3f", at0);

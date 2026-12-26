@@ -9,8 +9,10 @@
 # Pick what is wired up with FW (see inc/config.h):
 #   FW=A            pots straight on the ADC pins, no DAC (default)
 #   FW=B            A + MCP4728
-#   FW=C            B + MCP6004 input stages: the finished module
-#   FW=C RF=33      the same with 33k instead of 39k in the pitch inputs
+#   FW=C            B + MCP6004 input stages
+#   FW=D            B with the knobs through a 74HC4051, and the FM inputs
+#   FW=E            C with the same: the finished module
+#   FW=C RF=33      (or E) with 33k instead of 39k in the pitch inputs
 # e.g. make flash FW=C RF=33
 #
 # Uses the startup/linker files from STM32-base and the HAL from
@@ -24,13 +26,13 @@ CUBE        = STM32-base-STM32Cube
 
 FW         ?= A
 RF         ?= 39
-ifeq ($(filter $(FW),A B C),)
-$(error FW must be A, B or C, not "$(FW)")
+ifeq ($(filter $(FW),A B C D E),)
+$(error FW must be A, B, C, D or E, not "$(FW)")
 endif
 ifeq ($(filter $(RF),30 33 39 40 47),)
 $(error RF must be 30, 33, 39, 40 or 47 (kOhm), not "$(RF)")
 endif
-VARIANT     = $(FW)$(if $(filter C,$(FW)),$(if $(filter-out 39,$(RF)),-$(RF)k))
+VARIANT     = $(FW)$(if $(filter C E,$(FW)),$(if $(filter-out 39,$(RF)),-$(RF)k))
 FW_FLAGS    = -DHW_FW=HW_FW_$(FW) -DHW_PITCH_RF_K=$(RF)
 
 BUILD       = build/$(VARIANT)
@@ -62,7 +64,8 @@ LDFLAGS     = $(ARCH) -specs=nano.specs -specs=nosys.specs -nostartfiles \
               -L$(BASE)/linker -T$(BASE)/linker/STM32F1xx/$(DEVICE).ld \
               -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/vco.map
 
-HOST_SRC    = src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c src/debounce.c src/ramp.c
+HOST_SRC    = src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c src/debounce.c src/ramp.c \
+              src/knobs.c src/fm.c
 
 .PHONY: all all-fw test flash clean
 .DELETE_ON_ERROR:
@@ -92,7 +95,7 @@ $(LIB)/startup.o: $(STARTUP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ARCH) -I$(BASE)/startup -Wa,--defsym,CALL_ARM_SYSTEM_INIT=1 -c $< -o $@
 
-HOST_TESTS  = $(BUILD)/host/test_pitch $(BUILD)/host/test_ramp
+HOST_TESTS  = $(BUILD)/host/test_pitch $(BUILD)/host/test_ramp $(BUILD)/host/test_knobs
 
 test: $(HOST_TESTS)
 	@for t in $^; do echo $$t; $$t || exit 1; done
@@ -112,6 +115,8 @@ all-fw:
 	$(MAKE) all test FW=B
 	$(MAKE) all test FW=C
 	$(MAKE) all test FW=C RF=33
+	$(MAKE) all test FW=D
+	$(MAKE) all test FW=E
 
 clean:
 	rm -rf build

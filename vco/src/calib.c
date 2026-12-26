@@ -4,6 +4,7 @@
 #include "calib.h"
 #include "config.h"
 #include "debug.h"
+#include "fm.h"
 #include "stm32f1xx_hal.h"
 
 /* raw16 counts per input volt and at 0 V, from the default front-end */
@@ -20,12 +21,14 @@
 #define PIN_MV(v)     ((int32_t)((CV_ADC_V_AT_0V + CV_ADC_V_PER_V * (v)) * 1000.0 + 0.5))
 
 #define NUM_INPUTS    (HW_HAS_PITCH2_CV ? 2 : 1)
-static const uint8_t input_channel[2] = {CV_PITCH1, CV_PITCH2};
+static const uint8_t pitch_channel[2] = {CV_PITCH1, CV_PITCH2};
+static const uint8_t fm_channel[2] = {CV_FM1, CV_FM2};
 
-typedef enum { IDLE, WAIT_1V, READ_1V, WAIT_3V, READ_3V } state_t;
+typedef enum { IDLE, WAIT_1V, READ_1V, WAIT_3V, READ_3V, WAIT_FM, READ_FM } state_t;
 static state_t state;
 
 /* capture, shared with the interrupt */
+static const uint8_t *cap_channel = pitch_channel;
 static volatile uint32_t cap_remaining;
 static volatile uint32_t cap_sum[2];
 static volatile uint16_t cap_min[2], cap_max[2];
@@ -52,7 +55,7 @@ static int plausible(const pitch_cal_t *c)
 
 void calib_load(settings_t *s)
 {
-    int ok = settings_load(s);
+    int ok = settings_load(s);     /* all zero if there is none */
     for (int i = 0; ok && i < SETTINGS_NUM_OSC; i++)
         ok = plausible(&s->cal[i]);
     if (ok) {
@@ -67,8 +70,8 @@ void calib_feed(const uint16_t raw16[CV_COUNT])
 {
     if (!cap_remaining)
         return;
-    for (int i = 0; i < NUM_INPUTS; i++) {
-        uint16_t v = raw16[input_channel[i]];
+    for (int i = 0; i < 2; i++) {
+        uint16_t v = raw16[cap_channel[i]];
         cap_sum[i] += v;
         if (v < cap_min[i]) cap_min[i] = v;
         if (v > cap_max[i]) cap_max[i] = v;
@@ -76,9 +79,10 @@ void calib_feed(const uint16_t raw16[CV_COUNT])
     cap_remaining--;
 }
 
-static void capture_start(void)
+static void capture_start(const uint8_t *channel)
 {
     __disable_irq();
+    cap_channel = channel;
     for (int i = 0; i < 2; i++) {
         cap_sum[i] = 0;
         cap_min[i] = 0xFFFF;
@@ -92,7 +96,7 @@ static void capture_start(void)
 static uint16_t capture_result(int i)
 {
     uint16_t avg = (uint16_t)((cap_sum[i] + CAL_AVERAGE_FRAMES / 2) / CAL_AVERAGE_FRAMES);
-    debug_str("  cv");
+    debug_str(cap_channel == fm_channel ? "  fm" : "  cv");
     debug_u32(i + 1);
     debug_str(" raw ");
     debug_u32(avg);
@@ -121,6 +125,12 @@ void calib_start(void)
     state = WAIT_1V;
 }
 
+void calib_start_fm_zero(void)
+{
+    debug_str("\n-- FM zero --\nUnplug FM 1 and FM 2, then press Enter (x = cancel)\n");
+    state = WAIT_FM;
+}
+
 int calib_active(void)
 {
     return state != IDLE;
@@ -139,8 +149,46 @@ void calib_print(const settings_t *s)
         debug_i32(per_v);
         debug_str(" (default ");
         debug_i32((int32_t)RAW16_PER_V);
-        debug_str(")\n");
+        debug_str(")");
+        if (HW_HAS_MUX) {
+            debug_str(", fm zero ");
+            debug_i32(s->fm_zero[i]);
+            debug_str(s->fm_zero[i] ? "" : " (not measured, press z)");
+        }
+        debug_str("\n");
     }
+}
+
+static void apply_and_save(settings_t *s, settings_t *next)
+{
+    settings_seal(next);
+    __disable_irq();
+    *s = *next;
+    __enable_irq();
+    calib_print(s);
+    debug_str(settings_save(s) ? "saved to flash\n" : "FLASH WRITE FAILED (calibration active until reset)\n");
+}
+
+static void finish_fm(settings_t *s)
+{
+    settings_t next = *s;
+    int ok = 1;
+    for (int i = 0; i < 2; i++) {
+        next.fm_zero[i] = capture_result(i);
+        if (!fm_zero_plausible(next.fm_zero[i])) {
+            debug_str("fm");
+            debug_u32(i + 1);
+            debug_str(" is not at 0 V (expected about ");
+            debug_u32(fm_nominal_zero());
+            debug_str(")\n");
+            ok = 0;
+        }
+    }
+    if (ok)
+        apply_and_save(s, &next);
+    else
+        debug_str("FM zero NOT changed.\n");
+    state = IDLE;
 }
 
 static void finish(settings_t *s)
@@ -169,21 +217,14 @@ static void finish(settings_t *s)
     }
     if (NUM_INPUTS == 1)
         next.cal[1] = next.cal[0];   /* OSC2 follows CV1 */
-    settings_seal(&next);
-
-    __disable_irq();
-    *s = next;
-    __enable_irq();
-
-    calib_print(s);
-    debug_str(settings_save(s) ? "saved to flash\n" : "FLASH WRITE FAILED (calibration active until reset)\n");
+    apply_and_save(s, &next);
     state = IDLE;
 }
 
 void calib_poll(int c, settings_t *s)
 {
     int enter = c == '\r' || c == '\n';
-    if ((state == WAIT_1V || state == WAIT_3V) && (c == 'x' || c == 27)) {
+    if ((state == WAIT_1V || state == WAIT_3V || state == WAIT_FM) && (c == 'x' || c == 27)) {
         debug_str("calibration cancelled\n");
         state = IDLE;
         return;
@@ -194,7 +235,7 @@ void calib_poll(int c, settings_t *s)
         break;
     case WAIT_1V:
         if (enter) {
-            capture_start();
+            capture_start(pitch_channel);
             state = READ_1V;
         }
         break;
@@ -208,13 +249,23 @@ void calib_poll(int c, settings_t *s)
         break;
     case WAIT_3V:
         if (enter) {
-            capture_start();
+            capture_start(pitch_channel);
             state = READ_3V;
         }
         break;
     case READ_3V:
         if (!cap_remaining)
             finish(s);
+        break;
+    case WAIT_FM:
+        if (enter) {
+            capture_start(fm_channel);
+            state = READ_FM;
+        }
+        break;
+    case READ_FM:
+        if (!cap_remaining)
+            finish_fm(s);
         break;
     }
 }

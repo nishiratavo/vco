@@ -3,6 +3,7 @@
  * core and feedback buffer. Build and run with `make test`.
  */
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -277,13 +278,38 @@ static void test_upgrade(void)
         0x56, 0x43, 0x4f, 0x31, 0x01, 0, 0, 0, 0x6a, 0xff, 0xff, 0xff, 0xea, 0xf6, 0x07, 0,
         0x6a, 0xff, 0xff, 0xff, 0xea, 0xf6, 0x07, 0, 0x6d, 0xcc, 0x99, 0x41};
     settings_t s;
-    CHECK(settings_from_v1(v1, &s), "version 1 accepted");
+    CHECK(settings_from_old(v1, &s), "version 1 accepted");
     CHECK(s.cal[1].offset == -150 && s.cal[1].gain == 521962, "pitch calibration kept");
     CHECK(!s.ramp[0].valid && !s.ramp[1].valid && settings_valid(&s), "ramp empty, sealed");
     uint8_t bad[sizeof v1];
     memcpy(bad, v1, sizeof bad);
     bad[9] ^= 1;
-    CHECK(!settings_from_v1(bad, &s), "damaged version 1 rejected");
+    CHECK(!settings_from_old(bad, &s), "damaged version 1 rejected");
+
+    /* version 2: everything up to the FM zero, then the crc */
+    settings_t two;
+    memset(&two, 0, sizeof two);
+    memcpy(two.cal, s.cal, sizeof two.cal);
+    two.ramp[1].valid = 1;
+    two.magic = SETTINGS_MAGIC;
+    two.version = 2;
+    uint8_t v2[sizeof two];
+    memset(v2, 0xFF, sizeof v2);
+    memcpy(v2, &two, offsetof(settings_t, fm_zero));
+    uint32_t crc = ~0u;
+    for (size_t i = 0; i < offsetof(settings_t, fm_zero); i++) {
+        crc ^= v2[i];
+        for (int b = 0; b < 8; b++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    crc = ~crc;
+    memcpy(v2 + offsetof(settings_t, fm_zero), &crc, sizeof crc);
+    memset(&s, 0xAA, sizeof s);
+    CHECK(settings_from_old(v2, &s), "version 2 accepted");
+    CHECK(s.cal[1].gain == 521962 && s.ramp[1].valid == 1 && s.fm_zero[0] == 0 && s.fm_zero[1] == 0 &&
+          settings_valid(&s), "version 2 kept, FM zero not measured");
+    v2[12] ^= 1;
+    CHECK(!settings_from_old(v2, &s), "damaged version 2 rejected");
 }
 
 int main(void)

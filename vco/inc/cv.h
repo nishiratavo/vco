@@ -24,7 +24,12 @@ enum {
     CV_PW_CV2,       /* PA7 */
     CV_SAW1,         /* PB0: ramp feedback for amplitude calibration */
     CV_SAW2,         /* PB1 */
-    CV_COUNT
+    CV_COUNT,
+
+    /* the same pins with the knobs behind the 74HC4051 (HW_HAS_MUX); PA5 is spare */
+    CV_KNOBS = CV_TUNE1,
+    CV_FM1 = CV_TUNE2,
+    CV_FM2 = CV_PW_KNOB1
 };
 
 void cv_init(void);
