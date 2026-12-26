@@ -70,12 +70,17 @@ int main(int argc, char** argv) {
         for (int p = 0; p < i.n; p++) if (i.net[p] >= 0) { mem[i.net[p]].push_back({(int)a, p}); if (wt[i.net[p]] > 0) s.insert(i.net[p]); }
         i.nets.assign(s.begin(), s.end());
     }
+    bool start = getenv("START");                               // go on from an earlier placement with small steps
+    if (start) {
+        ifstream f(getenv("START")); string n; float x, y; int r;
+        while (f >> n >> x >> y >> r) for (size_t a = 0; a < it.size(); a++) if (it[a].name == n) { it[a].x = x; it[a].y = y; it[a].r = r / 90; now[a] = at(it[a]); nowh[a] = ath(it[a]); }
+    }
     auto cost = [&](int a, float lam) { float s = 0; for (int n : it[a].nets) s += len(n); return s + lam * crowd(a); };
-    auto t0 = chrono::steady_clock::now(); double f = 0, T0 = getenv("T0") ? atof(getenv("T0")) : 40; float T = 1, lam = 1, rad = 1;
+    auto t0 = chrono::steady_clock::now(); double f = 0, T0 = getenv("T0") ? atof(getenv("T0")) : start ? 1.5 : 40; float T = 1, lam = 1, rad = 1;
     for (long step = 0;; step++) {
         if (step % 256 == 0) {
             f = chrono::duration<double>(chrono::steady_clock::now() - t0).count() / secs; if (f >= 1) break;
-            T = T0 * pow(0.05 / T0, f); lam = 3 + 30 * f + 200 * pow(f, 6); rad = 40 * pow(0.5 / 40, f);
+            T = T0 * pow(0.05 / T0, f); lam = 3 + 30 * f + 200 * pow(f, 6); rad = 40 * pow(0.5 / 40, f); if (start) { lam = 40 + 200 * f; rad = 3 * pow(0.5 / 3, f); }
         }
         int a = rng() % it.size(), kind = rng() % 20; Item& i = it[a]; float x = i.x, y = i.y; int r = i.r; B n0 = now[a], h0 = nowh[a];
         if (kind < 4) {                                         // swap two parts

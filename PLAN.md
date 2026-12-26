@@ -218,7 +218,11 @@ Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core
   AMS1117. It allows 5.5 V in and 1 to 10 uF in total on its output; the schematic has 9.7 uF.
 - [x] Footprints assigned and checked against the symbols; parts list in `hardware/PARTS.md`.
 - [ ] Check on hardware: steps 13 to 15 of the breadboard guide.
-- [ ] PCB: 2 layers, one board, all parts soldered by hand (0805, SOIC). Order only after steps 7 to 15 pass.
+- [x] PCB layout: 2 layers, one 60.4 x 99.5 mm board, all parts soldered by hand (0805, SOIC), JLCPCB limits.
+  Pictures in `hardware/board.pdf`. Made by `hardware/scripts/build_pcb.py`; the result is kept in `hardware/vco/layout.json`
+  and redrawn with `STAGE=draw`. KiCad's check is clean and `check_pcb.py` looks at the analog side.
+- [ ] Check the SYNC toggle in hand against its footprint (three pins 2.54 mm apart).
+- [ ] Order the PCB: only after steps 7 to 15 pass.
 - Power: ±12 V in, a reverse-protection diode, 5 V and a clean 3.3 VA rail.
 - Pitch and PW inputs (the circuit above), with protection on every jack.
 - Outputs at 10 Vpp through 1 kΩ.

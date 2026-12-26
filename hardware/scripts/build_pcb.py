@@ -3,6 +3,7 @@
 
     python3 hardware/scripts/build_pcb.py            (PLACE=30 SECS=60 seconds by default)
     STAGE=place python3 hardware/scripts/build_pcb.py    placement only
+    STAGE=finish python3 hardware/scripts/build_pcb.py   route what the saved layout.json still misses
     STAGE=draw python3 hardware/scripts/build_pcb.py     draw the saved layout.json again (labels, pours, rules)
 
 Writes hardware/vco/vco.kicad_pcb: one board, controls on the front, everything else on the back. Once the
@@ -58,6 +59,10 @@ def load():
         for x in find(n, "node"):
             pins[str(find(x, "ref")[0][1]), str(find(x, "pin")[0][1])] = str(find(n, "name")[0][1])
     return comps, pins, paths
+
+SENSITIVE = {"U501": ("2", "6", "7", "9", "13"), "U601": ("2", "6", "7", "9", "13"), "U701": ("2", "6", "9"),
+             "U401": ("2", "6", "9", "13"), "U402": ("9", "13")}         # summing nodes and ramps
+SWITCHING = ("PULSE", "SCL", "SDA", "MUX_S", "LDAC", "RESET", "SYNC", "CHARGE", "NRST")
 
 class Board:
     def __init__(self):
@@ -139,11 +144,19 @@ class Board:
                 yield c.x / 1e6 - OX, c.y / 1e6 - OY, b.GetWidth() / 2e6
 
     # ---- routing
+    def kinds(self):
+        """nets that pick up noise, and nets that make it"""
+        sens = {self.pins[u, p] for u, ps in SENSITIVE.items() for p in ps} - {"GND"}
+        noisy = {n for n in self.nets if any(w in n for w in SWITCHING)} | {self.pins["U201", p] for p in ("5", "6", "30", "31", "34", "37")}
+        return sens, noisy - sens
+
     def route_input(self):
         ids = {n: i for i, n in enumerate(sorted(self.nets))}
         names = {i: n for n, i in ids.items()}
         out = [f"board {W} {H}", f"rule {RULES['min_clearance']} {RULES['min_copper_edge_clearance']} {VIA / 2} {VIA_HOLE / 2} {RULES['min_hole_to_hole']}"]
         out += [f"net {i} {self.width.get(n, TRACK) / 2}" for n, i in ids.items()]
+        sens, noisy = self.kinds()
+        out += [f"kind {ids[n]} {1 if n in sens else 2}" for n in sorted(sens | noisy)]
         for f in self.fp.values():
             for p in f.Pads():
                 c, s = p.GetPosition(), p.GetSize()
@@ -201,6 +214,57 @@ class Board:
             z.SetThermalReliefSpokeWidth(mm(0.5))
             z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
             self.b.Add(z)
+
+    def write(self, text, x, y):
+        t = pcbnew.PCB_TEXT(self.b)
+        t.SetText(text); t.SetLayer(pcbnew.B_SilkS); t.SetMirrored(True)
+        t.SetTextSize(pcbnew.VECTOR2I(mm(0.8), mm(1))); t.SetTextThickness(mm(0.15))
+        t.SetPosition(pcbnew.VECTOR2I(mm(OX + x), mm(OY + y)))
+        self.b.Add(t)
+
+    def loose(self):
+        """middles of the ground pads that neither tracks nor pours connect to the rest"""
+        b = pcbnew.LoadBoard(self.path)
+        g, it = b.FindNet("GND").GetNetCode(), []
+        for z in b.Zones():
+            fill = z.GetFilledPolysList(z.GetLayer())
+            it += [(None, {z.GetLayer()}, pcbnew.SHAPE_POLY_SET(fill.Outline(i))) for i in range(fill.OutlineCount())]
+        for f in b.GetFootprints():
+            for p in f.Pads():
+                layers = {l for l in (pcbnew.F_Cu, pcbnew.B_Cu) if p.IsOnLayer(l)}
+                if p.GetNetCode() == g and layers:
+                    q = pcbnew.SHAPE_POLY_SET()
+                    p.TransformShapeToPolygon(q, min(layers), 0, 5000)
+                    it.append(((p.GetPosition().x / 1e6 - OX, p.GetPosition().y / 1e6 - OY), layers, q))
+        for t in b.GetTracks():
+            if t.GetNetCode() == g:
+                q = pcbnew.SHAPE_POLY_SET()
+                q.NewOutline()
+                a, e, w = t.GetStart(), t.GetEnd(), t.GetWidth() / 2
+                d = math.atan2(e.y - a.y, e.x - a.x)
+                for c, o in ((e, -1), (a, 1)):
+                    for k in range(9):
+                        u = d + o * math.pi / 2 + k * math.pi / 8
+                        q.Append(int(c.x + w * math.cos(u)), int(c.y + w * math.sin(u)))
+                it.append((None, {pcbnew.F_Cu, pcbnew.B_Cu} if t.Type() == pcbnew.PCB_VIA_T else {t.GetLayer()}, q))
+        box, up = [q.BBox() for _, _, q in it], list(range(len(it)))
+        def root(i):
+            while up[i] != i:
+                up[i] = up[up[i]]
+                i = up[i]
+            return i
+        for i in range(len(it)):
+            for j in range(i):
+                if root(i) != root(j) and it[i][1] & it[j][1] and box[i].Intersects(box[j]):
+                    q = pcbnew.SHAPE_POLY_SET(it[i][2])
+                    q.BooleanIntersection(it[j][2], pcbnew.SHAPE_POLY_SET.PM_FAST)
+                    if q.Area() > 0:
+                        up[root(i)] = root(j)
+        groups = {}
+        for i in range(len(it)):
+            groups.setdefault(root(i), []).append(i)
+        main = max(groups.values(), key=len)
+        return [it[i][0] for v in groups.values() if v is not main for i in v if it[i][0]]
 
     def save(self):
         s = pcbnew.PCB_SHAPE(self.b, pcbnew.SHAPE_T_RECT)
@@ -321,7 +385,7 @@ FRONT["switch", "SYNC 1>2"], FRONT["led", ""] = "SW301", "D201"
 # connectors on the back, in the gaps between the jack columns: their pins come out where no body sits
 GAPS = [W / 2 - 14.2, W / 2, W / 2 + 14.2]
 BACK_THT = {"J101": (GAPS[1], 55.0), "J201": (GAPS[0], 85.0), "J202": (GAPS[2], 85.0)}
-BODY = {"J101": (4.7, 10.6), "J201": (2.0, 7.1), "J202": (2.0, 4.6)}
+BODY = {"J101": (4.8, 10.7), "J201": (2.0, 7.1), "J202": (2.0, 4.6)}
 
 def place_fixed(bd):
     for kind, x, y, label in panel.PANELS[1][1]:         # layout B
@@ -338,7 +402,7 @@ def place_fixed(bd):
             bd.ref_at(ref, x + 3.6, y, 90)
         else:
             bd.put(ref, x, y, 0, (0, 6.48))
-            bd.ref_at(ref, x + 5.3, y - 1, 90)
+            bd.ref_at(ref, x + 5.7, y + (-1.5 if ref == "J406" else 2.5), 90)      # clear of the pins of J101
     for ref, (x, y) in BACK_THT.items():
         bd.put(ref, x, y, 0, back=True)
         bd.fp[ref].Reference().SetVisible(False)
@@ -372,6 +436,7 @@ def place_back(bd, placer, seconds):
         for p in ("9", "13"):
             weights[node(u, p)] = 3
     weights[node("U401", "2")] = weights[node("U401", "6")] = weights[node("U701", "9")] = 3
+    weights[node("U701", "2")] = weights[node("U701", "6")] = 3      # the output mixers
 
     out = [f"board {W} {H}"] + [f"weight {n} {w}" for n, w in weights.items()]
     for ref, f in bd.fp.items():
@@ -423,7 +488,11 @@ def place_back(bd, placer, seconds):
         open(src, "w").write("\n".join(out) + "\n")
         if os.environ.get("KEEP_PLACE"):
             open(os.environ["KEEP_PLACE"], "w").write("\n".join(out) + "\n")
-        jobs = [subprocess.Popen([placer, str(s), str(seconds)], stdin=open(src), stdout=subprocess.PIPE, text=True) for s in range(SEED, SEED + 6)]
+        env = dict(os.environ)
+        if env.get("FROM"):                     # improve the placement of a saved layout
+            open(os.path.join(tmp, "start"), "w").write("\n".join(json.load(open(env["FROM"]))["placement"]) + "\n")
+            env["START"] = os.path.join(tmp, "start")
+        jobs = [subprocess.Popen([placer, str(s), str(seconds)], stdin=open(src), stdout=subprocess.PIPE, text=True, env=env) for s in range(SEED, SEED + 6)]
         results = [p.communicate()[0].splitlines() for p in jobs]
     totals = [tuple(map(float, r[0].split()[1:])) for r in results]
     print("placements (mm of connections, crowding, parts touching):", [(round(a), round(b, 1), round(c, 2)) for a, b, c in totals])
@@ -436,10 +505,74 @@ def apply(bd, lines, label):
         bd.put(ref, x, y, rot, back=True)
         lx, ly, la = label[ref, rot]
         bd.ref_at(ref, x + lx, y + ly, la)
+        if ref == "U101":                       # its middle is the big tab: the name goes between tab and pins
+            c, t = bd.fp[ref].Pads()[0].GetPosition(), max(bd.fp[ref].Pads(), key=lambda p: p.GetSize().x).GetPosition()
+            dx, dy = (0, 1.85) if abs(c.y - t.y) > abs(c.x - t.x) and c.y > t.y else (0, -1.85) if abs(c.y - t.y) > abs(c.x - t.x) else (1.85, 0) if c.x > t.x else (-1.85, 0)
+            bd.ref_at(ref, x + dx, y + dy, 0 if dy else 90)
 
 LAYOUT = os.path.join(MOD, "layout.json")      # the result: placement and tracks
 SEED = int(os.environ.get("SEED0", 1))
-RESERVED = []       # x0 y0 x1 y1: room for text on the back
+def texts(bd):
+    """what is written on the back besides part names: (text, x, y)"""
+    x, y = BACK_THT["J101"]
+    out = [("-12V", x, y + 11.5), ("+12V", x, y - 11.5)]
+    x, y = BACK_THT["J201"]                 # SWD: 3V, IO, CK, R, G
+    out += [("3V", x, y + 7.85), ("G", x, y - 7.85)]
+    x, y = BACK_THT["J202"]                 # UART: TX, RX, G
+    return out + [("TX", x, y + 5.35), ("G", x, y - 5.35)]
+RESERVED = [(GAPS[1] - 2, 65.7, GAPS[1] + 2, 67.3), (GAPS[1] - 2, 42.7, GAPS[1] + 2, 44.3),
+*((GAPS[k] - 1, 85 + e * d - 0.7, GAPS[k] + 1, 85 + e * d + 0.7) for k, d in ((0, 7.85), (2, 5.35)) for e in (-1, 1))]
+
+def build(d):
+    """the board from a saved layout"""
+    bd = Board()
+    place_fixed(bd)
+    apply(bd, d["placement"], {(k[0], k[1]): k[2:] for k in d["labels"]})
+    for t in texts(bd):
+        bd.write(*t)
+    bd.failed = bd.draw(d["tracks"])
+    print("cannot route:", bd.failed or "nothing")
+    bd.pour()
+    bd.save()
+    return bd
+
+def finish(d, router):
+    """route what a saved layout still misses: nets, and ground pads the pours do not reach; the rest moves only where it must"""
+    best_d, best_n = None, 999
+    for attempt in range(7):
+        bd = build(d)
+        loose = bd.loose()
+        n = 2 * len(bd.failed) + len(loose)
+        if n < best_n:
+            best_n, best_d = n, d
+        elif n > best_n + 3:                    # got worse: back to the best one
+            d = best_d
+            bd = build(d)
+            loose = bd.loose()
+        if attempt == 6:
+            break
+        print("loose ground pads:", [f"{x:.1f},{y:.1f}" for x, y in loose])
+        if not loose and not bd.failed:
+            break
+        with tempfile.TemporaryDirectory() as tmp:
+            open(f"{tmp}/in", "w").write(bd.route_input())
+            open(f"{tmp}/old", "w").write("\n".join(d["tracks"]) + "\n")
+            jobs = [subprocess.Popen([router], stdin=open(f"{tmp}/in"), stdout=open(f"{tmp}/{k}", "w"), stderr=open(f"{tmp}/{k}.log", "w"),
+                                     env={**os.environ, "WARM": f"{tmp}/old", "LOOSE": " ".join(f"{x} {y}" for x, y in loose),
+                                          "SECS": os.environ.get("SECS", "60"), "ITER": "9000", "SEED": str(attempt * 10 + k + 1)}) for k in range(6)]
+            got = []
+            for k, p in enumerate(jobs):
+                p.wait()
+                lines, log = open(f"{tmp}/{k}").read().splitlines(), open(f"{tmp}/{k}.log").read().splitlines()
+                left = next((int(x.split()[0]) for x in log if "nets left" in x), 999)
+                got.append((sum(x.startswith("failed") for x in lines), left, sum(x.startswith("via") for x in lines), k, lines))
+        print("  unfinished nets, conflicts, vias:", [g[:3] for g in got])
+        best = min(got)
+        d = {**d, "left": [best[0], best[2]], "tracks": best[4]}
+    if best_d is not d:
+        bd = build(best_d)
+    json.dump(best_d, open(LAYOUT, "w"), indent=0)
+    return bd
 
 def main():
     tools = {}
@@ -449,10 +582,26 @@ def main():
     bd = Board()
     place_fixed(bd)
     if os.environ.get("STAGE") == "draw":
+        build(json.load(open(LAYOUT))).drc()
+        return
+    if os.environ.get("STAGE") == "route":       # route the saved placement again from nothing, with other seeds
         d = json.load(open(LAYOUT))
-        apply(bd, d["placement"], {(k[0], k[1]): k[2:] for k in d["labels"]})
-        print("cannot route:", bd.draw(d["tracks"]) or "nothing")
-        bd.pour(); bd.save(); bd.drc()
+        src = build({**d, "tracks": []}).route_input()
+        with tempfile.TemporaryDirectory() as tmp:
+            open(f"{tmp}/in", "w").write(src)
+            jobs = [subprocess.Popen([tools["router"]], stdin=open(f"{tmp}/in"), stdout=open(f"{tmp}/{k}", "w"), stderr=open(f"{tmp}/{k}.log", "w"),
+                                     env={**os.environ, "SECS": os.environ.get("SECS", "60"), "ITER": "9000", "SEED": str(SEED + k)}) for k in range(6)]
+            got = []
+            for k, p in enumerate(jobs):
+                p.wait()
+                lines, log = open(f"{tmp}/{k}").read().splitlines(), open(f"{tmp}/{k}.log").read().splitlines()
+                got.append((sum(x.startswith("failed") for x in lines), next((int(x.split()[0]) for x in log if "nets left" in x), 999), k, lines))
+        print("  unfinished nets, conflicts:", [g[:2] for g in got])
+        best = min(got)
+        json.dump({**d, "left": list(best[:2]), "tracks": best[3]}, open(LAYOUT, "w"), indent=0)
+        return
+    if os.environ.get("STAGE") == "finish":
+        finish(json.load(open(LAYOUT)), tools["router"]).drc()
         return
     places, label = place_back(bd, tools["placer"], float(os.environ.get("PLACE", 45)))
     if os.environ.get("STAGE") == "place":
@@ -479,11 +628,11 @@ def main():
         if os.environ.get("KEEP_BETTER") and old <= list(best[1:3]):
             print("the saved layout is better:", old)
             return
-        apply(bd, places[best[3]][1], label)
-        json.dump({"left": best[1:3], "placement": places[best[3]][1], "labels": [[*k, *v] for k, v in label.items()], "tracks": best[4]},
-                  open(LAYOUT, "w"), indent=0)
-        print("cannot route:", bd.draw(best[4]) or "nothing")
-        bd.pour()
+        layout = {"left": best[1:3], "placement": places[best[3]][1], "labels": [[*k, *v] for k, v in label.items()], "tracks": best[4]}
+        json.dump(layout, open(LAYOUT, "w"), indent=0)
+        bd = build(layout)
+        bd.drc()
+        return
     bd.save()
     bd.drc()
 

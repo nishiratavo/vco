@@ -22,14 +22,15 @@ vector<vector<int>> mid;                  // like own, for the middle of the dia
 vector<vector<int>> own;                  // [type][node]: -1 free, -2 blocked, else only this net
 vector<vector<unsigned char>> cnt;        // [type][node]: how many nets are too close
 vector<float> hist_;
-struct Net { int id, t; vector<vector<int>> pins; vector<array<int, 2>> edges; vector<vector<int>> halo; bool ok = false, late = false, whole = false; };   // late = ground, joins last
+struct Net { int id, t; vector<vector<int>> pins; vector<array<int, 2>> edges; vector<vector<int>> halo; bool ok = false, late = false, whole = false; vector<int> nearNodes; };   // late = ground, joins last
 void claim(int t, int n, int net, bool m = false) { int& o = m ? mid[t][n] : own[t][n]; if (o == -1) o = net < 0 ? -2 : net; else if (o != net) o = -2; }
 vector<vector<pair<int, int>>> disc;      // offsets closer than a radius, by [a*T+b]
 int main() {
-    string w; vector<int> order;
+    string w; vector<int> order; map<int, int> kind;
     while (cin >> w) {
         if (w == "board") cin >> W >> H;
         else if (w == "rule") cin >> CLR >> EDGE >> VR >> VHR >> HGAP;
+        else if (w == "kind") { int i, k; cin >> i >> k; kind[i] = k; }     // 1 sensitive, 2 switching: these two keep apart where they can
         else if (w == "net") { int i; double r; cin >> i >> r; netw[i] = r; order.push_back(i); }
         else { Pad p; cin >> p.net >> p.lay >> p.k >> p.x >> p.y >> p.hw >> p.hh >> p.a >> p.hr; pads.push_back(p); }
     }
@@ -94,7 +95,19 @@ int main() {
     auto xs = [&](int n) { return n % NX; }; auto ys = [&](int n) { return n / NX % NY; }; auto ls = [&](int n) { return n / NX / NY; };
     vector<int> stampv(N, 0); int stamp = 0;
     vector<float> g(N); vector<int> from(N), seen(N, 0), goal(N, 0); int run = 0;
+    vector<int> soft[3]; for (auto& s : soft) s.assign(N, 0);     // how many sensitive / switching nets pass within 0.9 mm
+    float APART = getenv("APART") ? atof(getenv("APART")) : 1.5f;
+    auto spread = [&](Net& n, int by) {
+        int k = kind.count(n.id) ? kind[n.id] : 0; if (!k) return;
+        set<int> at; for (auto& e : n.edges) for (int m : e) at.insert(m);
+        for (auto& p : n.pins) at.insert(p.begin(), p.end());
+        set<int> hit; for (int m : at) for (int dy = -5; dy <= 5; dy++) for (int dx = -5; dx <= 5; dx++) if (dx * dx + dy * dy <= 27) {
+            int a = xs(m) + dx, b = ys(m) + dy; if (a >= 0 && b >= 0 && a < NX && b < NY) hit.insert(id(ls(m), a, b)); }
+        if (by > 0) { n.nearNodes.assign(hit.begin(), hit.end()); for (int m : n.nearNodes) soft[k][m]++; }
+        else { for (int m : n.nearNodes) soft[k][m]--; n.nearNodes.clear(); }
+    };
     auto setHalo = [&](Net& n) {
+        spread(n, 1);
         for (int t = 0; t < T; t++) {
             stamp++; n.halo[t].clear();
             auto put = [&](int node, int ty, vector<pair<int, int>>* list = nullptr) {
@@ -111,7 +124,7 @@ int main() {
             for (int m : n.halo[t]) cnt[t][m]++;
         }
     };
-    auto clearHalo = [&](Net& n) { for (int t = 0; t < T; t++) { for (int m : n.halo[t]) cnt[t][m]--; n.halo[t].clear(); } n.edges.clear(); };
+    auto clearHalo = [&](Net& n) { spread(n, -1); for (int t = 0; t < T; t++) { for (int m : n.halo[t]) cnt[t][m]--; n.halo[t].clear(); } n.edges.clear(); };
     double pres = 0.6; int best = 1e9; mt19937 rng(getenv("SEED") ? atoi(getenv("SEED")) : 1);
     int low = 1e9, since = 0, shakes = 0; int maxit = getenv("ITER") ? atoi(getenv("ITER")) : 250, left = 0;
     auto t0 = chrono::steady_clock::now(); double limit = getenv("SECS") ? atof(getenv("SECS")) : 50;
@@ -144,7 +157,7 @@ int main() {
     for (int it = 0; it < maxit; it++) {
         for (auto& n : nets) {
             if (((it > 0 || warm) && n.ok) || (n.late && !all)) continue;
-            clearHalo(n); n.ok = n.whole = true;
+            clearHalo(n); n.ok = n.whole = true; int foe = kind.count(n.id) ? 3 - kind[n.id] : 0;
             vector<char> done(n.pins.size(), 0); int skipped = 0; vector<int> tree = n.pins[0]; done[0] = 1;
             if (warm && n.late) {
                 tree.clear(); n.edges = base; for (auto& e : base) { tree.push_back(e[0]); tree.push_back(e[1]); }
@@ -167,7 +180,7 @@ int main() {
                         int k = id(l, a, b), o = own[n.t][k]; if (o != -1 && o != n.id) continue;
                         if (dx && dy) { int o2 = mid[n.t][id(l, min(x, a), min(y, b))]; if (o2 != -1 && o2 != n.id) continue; }
                         float step = (dx && dy ? 1.414f : 1.f) * ((l == 0 ? dy && !dx : dx && !dy) ? 1.25f : 1.f) * (l == 0 ? FRONT : 1.f);
-                        float c2 = g[m] + step * (1 + hist_[k]) + pres * cnt[n.t][k];
+                        float c2 = g[m] + step * (1 + hist_[k]) + pres * cnt[n.t][k] + (foe && soft[foe][k] ? APART * step : 0);
                         if (seen[k] != run || c2 < g[k] - 1e-4) { seen[k] = run; g[k] = c2; from[k] = m; q.push({c2 + hh(k), k}); }
                     }
                     int k = id(1 - l, x, y), v0 = own[T - 1][m], v1 = own[T - 1][k];
@@ -213,7 +226,7 @@ int main() {
     if (bestNets.empty() || best == int(1e9)) bestNets = nets;
     cerr << best << " nets left in conflict after " << rounds << " rounds, " << shakes << " shakes" << endl;
     // drop colliding nets one at a time (worst first) so that what is written is legal
-    nets = bestNets; for (auto& c : cnt) fill(c.begin(), c.end(), 0); for (auto& n : nets) setHalo(n);
+    nets = bestNets; for (auto& c : cnt) fill(c.begin(), c.end(), 0); for (auto& s : soft) fill(s.begin(), s.end(), 0); for (auto& n : nets) setHalo(n);
     while (true) {
         int wi = -1, wc = 0;
         for (size_t i = 0; i < nets.size(); i++) { int c = 0; for (auto& e : nets[i].edges) { bool via = ls(e[0]) != ls(e[1]); for (int m : e) c += cnt[via ? T - 1 : nets[i].t][m] > 1; } if (c > wc) wc = c, wi = i; }

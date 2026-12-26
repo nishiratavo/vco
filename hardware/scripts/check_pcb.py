@@ -39,7 +39,7 @@ for k, o in (("5", 1), ("6", 2)):
 for u, p in (("U701", "2"), ("U701", "6"), ("U701", "9"), ("U401", "2"), ("U401", "6"), ("U401", "9"), ("U401", "13"), ("U402", "9"), ("U402", "13")):
     sens[f"{u}.{p}"] = net(u, p)
 sens = {k: n for k, n in sens.items() if n not in ("GND", "")}
-noisy = sorted({n for n in tracks if any(w in n for w in ("PULSE", "SCL", "SDA", "MUX_S", "LDAC", "RESET", "SYNC", "CHARGE", "PD0", "PD1", "SWCLK", "SWDIO"))} - set(sens.values()))
+noisy = sorted(({n for n in tracks if any(w in n for w in B.SWITCHING)} | {net("U201", p) for p in ("5", "6", "30", "31", "34", "37")}) - set(sens.values()))
 pts = {n: points(n) for n in set(noisy) | set(sens.values())}
 bad = 0
 print("sensitive nets: track length, vias, nearest switching signal on the same side (length within 0.5 mm)")
