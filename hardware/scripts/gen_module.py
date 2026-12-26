@@ -356,7 +356,7 @@ SO14 = "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm"
 FOOTPRINTS = {     # by symbol
     "Device:R": R0805, "Device:C": C0805, "Device:C_Polarized": "Capacitor_SMD:CP_Elec_6.3x5.4",
     "Device:FerriteBead_Small": "Inductor_SMD:L_0805_2012Metric_Pad1.15x1.40mm_HandSolder",
-    "Device:Crystal": "Crystal:Crystal_SMD_HC49-SD_HandSoldering", "Device:LED": "LED_THT:LED_D3.0mm",
+    "Device:Crystal": "Crystal:Crystal_SMD_HC49-SD", "Device:LED": "LED_THT:LED_D3.0mm",
     "Device:R_Potentiometer_MountingPin": "Potentiometer_THT:Potentiometer_Alps_RK09K_Single_Vertical",
     "Diode:SS14": "Diode_SMD:D_SMA_Handsoldering", "Diode:1N4148W": "Diode_SMD:D_SOD-123",
     "Transistor_BJT:MMBT3904": "Package_TO_SOT_SMD:SOT-23_Handsoldering",

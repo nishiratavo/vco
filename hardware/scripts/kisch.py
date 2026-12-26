@@ -388,4 +388,7 @@ class Project:
         pro = {"meta": {"filename": self.name + ".kicad_pro", "version": 1},
                "schematic": {"meta": {"version": 1}},
                "sheets": [[self.root_uuid, "Root"]] + [[uid(self.name, "sheet", s.file), s.name] for s in self.sheets]}
-        open(os.path.join(outdir, self.name + ".kicad_pro"), "w").write(json.dumps(pro, indent=2) + "\n")
+        path = os.path.join(outdir, self.name + ".kicad_pro")
+        if os.path.exists(path):          # keep the board's rules (build_pcb.py)
+            pro = {**{k: v for k, v in json.load(open(path)).items() if k in ("board", "net_settings")}, **pro}
+        open(path, "w").write(json.dumps(pro, indent=2) + "\n")
