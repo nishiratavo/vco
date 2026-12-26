@@ -173,7 +173,13 @@ void ramp_cal_feed(ramp_cal_t *c, uint16_t adc_max)
         return;
     }
     if (err < 0 && c->code == RAMP_CODE_MAX) {
-        fail(c, h < NO_SIGNAL ? RAMP_NO_SIGNAL : RAMP_TOO_SMALL);
+        /* An open pin floats at some voltage. A real ramp grows with the code:
+         * expect at least half of the proportional rise. */
+        int follows = 1;
+        if (c->have_last)
+            follows = (int64_t)(h - c->last_height) * c->code * 2 >=
+                      (int64_t)(c->code - c->last_code) * h;
+        fail(c, h < NO_SIGNAL ? RAMP_NO_SIGNAL : follows ? RAMP_TOO_SMALL : RAMP_NOT_FOLLOWING);
         return;
     }
     if (c->above - c->below <= 1 || c->tries >= MAX_TRIES) {

@@ -62,6 +62,7 @@ typedef enum {
     RAMP_NO_SIGNAL,      /* nothing on the feedback pin */
     RAMP_STUCK_HIGH,     /* too tall and the DAC does not change it */
     RAMP_TOO_SMALL,      /* DAC at full scale is not enough */
+    RAMP_NOT_FOLLOWING,  /* a reading, but the DAC does not change it */
     RAMP_UNSTABLE        /* did not settle on the target */
 } ramp_cal_error_t;
 

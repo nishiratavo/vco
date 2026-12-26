@@ -75,6 +75,7 @@ static void print_error(int i)
         [RAMP_NO_SIGNAL] = "no ramp on the feedback pin",
         [RAMP_STUCK_HIGH] = "ramp too tall, and the DAC does not change it",
         [RAMP_TOO_SMALL] = "ramp too small even with the DAC at full scale",
+        [RAMP_NOT_FOLLOWING] = "the reading does not follow the DAC, is the feedback connected?",
         [RAMP_UNSTABLE] = "the height did not settle",
     };
     debug_str("  osc");

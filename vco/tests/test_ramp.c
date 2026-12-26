@@ -28,6 +28,7 @@ typedef struct {
     double scale;        /* C, R and DAC tolerance: 1 = nominal */
     double offset;       /* total offset in V at the integrator input */
     double noise;        /* ADC noise, sigma in counts */
+    double floating;     /* open pin: its voltage */
     int connected;       /* 0: nothing on the feedback pin */
     int follows_dac;     /* 0: stuck at full slope */
     double t, start;     /* now, start of this ramp period */
@@ -80,7 +81,7 @@ static uint16_t core_frame(core_t *c, pitch_q16_t pitch, uint16_t code_q4, doubl
             double lim = 0.6e6 * dt;
             c->buf += d > lim ? lim : d < -lim ? -lim : d;
         }
-        double counts = (c->connected ? c->buf : 0.01) / 3.3 * 4096.0 + c->noise * gauss();
+        double counts = (c->connected ? c->buf : c->floating) / 3.3 * 4096.0 + c->noise * gauss();
         int s = (int)floor(counts);
         s = s < 0 ? 0 : s > 4095 ? 4095 : s;
         if (s > max)
@@ -251,7 +252,12 @@ static void test_faults(void)
     core_t c = core(1.0, 0);
     c.connected = 0;
     calibrate(&c, &cal);
-    CHECK(cal.state == RAMP_CAL_FAILED && cal.error == RAMP_NO_SIGNAL, "open pin: %d", cal.error);
+    CHECK(cal.state == RAMP_CAL_FAILED && cal.error == RAMP_NO_SIGNAL, "pin at 0 V: %d", cal.error);
+
+    /* measured on the Blue Pill with PB0 and PB1 open: 3.18 and 3.37 V of "ramp" */
+    c.floating = 3.18 * RAMP_FB_RATIO;
+    calibrate(&c, &cal);
+    CHECK(cal.state == RAMP_CAL_FAILED && cal.error == RAMP_NOT_FOLLOWING, "open pin: %d", cal.error);
 
     c = core(1.0, 0);
     c.follows_dac = 0;
