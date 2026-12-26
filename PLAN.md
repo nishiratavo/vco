@@ -83,7 +83,10 @@ Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)          
 |---|---|
 | OSC1 (TIM1) | PA8 CH1 reset, PB15 CH3N pulse, PA11 CH4 sub (PA10 is USART1 RX) |
 | OSC2 (TIM4) | PB6 CH1 reset, PB7 CH2 pulse, PB8 CH3 sub |
-| ADC1 | PA0 CV1, PA1 CV2, PA2 tune1, PA3 tune2, PA4 PW knob1, PA5 PW knob2, PA6 PW CV1, PA7 PW CV2, PB0 saw1 feedback, PB1 saw2 feedback |
+| ADC1, always | PA0 CV1, PA1 CV2, PA6 PW CV1, PA7 PW CV2, PB0 saw1 feedback, PB1 saw2 feedback |
+| ADC1, module (firmware D, E) | PA2 all knobs through the 74HC4051, PA3 FM 1, PA4 FM 2, PA5 spare |
+| ADC1, first breadboard steps (A, B, C) | PA2 tune1, PA3 tune2, PA4 PW knob1, PA5 PW knob2 |
+| Knob multiplexer (74HC4051) | PB3 S0, PB4 S1, PB5 S2; channels 7..0 = TUNE 1, FINE 1, FINE 2, TUNE 2, PW 1, FM 1, FM 2, PW 2 |
 | I2C2 (MCP4728) | PB10 SCL, PB11 SDA, PB12 LDAC |
 | Debug / menu | PA9 USART1 TX, PA10 USART1 RX, 115200 8N1 |
 | External sync in | PA15 (TIM2 CH1, remapped), falling edge |
@@ -91,8 +94,8 @@ Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)          
 | LED | PC13 |
 | SWD | PA13, PA14 (JTAG pins PA15/PB3/PB4 freed) |
 
-TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so that PA9/PA10 stay free for the UART. All 10 ADC channels of the
-48-pin package are used; adding more controls needs a CD4051 multiplexer.
+TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so that PA9/PA10 stay free for the UART. The
+48-pin package has only 10 ADC channels, so the eight knobs share one through a 74HC4051.
 
 ## Key numbers
 
@@ -175,7 +178,7 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
   jack → 100k → base of a 2N3904; 47k and a 1N4148 (cathode to base) from base to GND;
   emitter to GND; collector to PA15 with 10k to 3.3 V.
 - [x] Sync switch on PB13 (OSC2 to OSC1), debounced.
-- [x] Build variants for what is wired up: `make FW=A|B|C` (see README).
+- [x] Build variants for what is wired up: `make FW=A|B|C|D|E` (see README).
 - *Done when:* the scope shows all outputs locked together, with no glitches under PWM and sync.
 
 ### Phase 3: Ramp core on a breadboard
@@ -200,7 +203,19 @@ Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core
   bumps in the height.
 - *Done when:* the amplitude is flat across octaves after calibration, and glides cause no bumps.
 
-### Phase 5: Eurorack I/O
+### Phase 5: Eurorack I/O, module design 🟡 (schematic and firmware written, not tested on hardware)
+- [x] Panel: 12 HP, layout B of `hardware/panel/paper_panel.pdf`. Eight knobs (TUNE, FINE, PW, FM for each
+  oscillator), 14 jacks, sync switch, LED.
+- [x] Knobs through a 74HC4051. Each is read at 125 Hz, on the second frame after switching, so that the
+  charge from the previous knob has gone (simulated: 0.2 cents from a neighbour turned end to end).
+- [x] FINE: +-2 semitones.
+- [x] FM 1 and FM 2 (follows FM 1 when unplugged): exponential, 0..1 octave per volt, squared knob curve,
+  added after the pitch smoothing. The control loop runs at 2 kHz: right for vibrato, envelopes and slow
+  modulation, not for clean audio-rate FM.
+- [x] `z` key stores the FM zero: 1 % off in the reference would detune by 60 cents at full FM.
+- [x] MIX = -0.47 x (SAW 1 + SAW 2), on the spare part of U701.
+- [ ] Check on hardware: steps 13 to 15 of the breadboard guide.
+- [ ] PCB: 2 layers, one board, all parts soldered by hand (0805, SOIC). Order only after steps 7 to 15 pass.
 - Power: ±12 V in, a reverse-protection diode, 5 V and a clean 3.3 VA rail.
 - Pitch and PW inputs (the circuit above), with protection on every jack.
 - Outputs at 10 Vpp through 1 kΩ.
@@ -208,5 +223,5 @@ Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core
 - *Done when:* it tracks a sequencer or MIDI-CV to within a few cents over 5+ octaves.
 
 ### Phase 6: Extras, then the PCB
-- Glide, a mix output, and an LFO or detune between the oscillators.
+- Glide, and an LFO or detune between the oscillators.
 - PCB and panel.

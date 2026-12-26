@@ -17,12 +17,12 @@ import draw
 def T(sh, x, y, t, size=1.27, bold=False):
     draw.T(sh, x, y, re.sub(r"(?<=\d )us\b|(?<=V/)us\b|(?<=of several )us\b|(?<=_ )us\b", "µs", t.replace("+-", "±")), size, bold)
 
-P = Project("breadboard", "VCO breadboard tests", "2026-12-24", "1")
+P = Project("breadboard", "VCO breadboard tests", "2026-12-26", "2")
 P.flat = True
 OUT_PDF = os.path.join(here, "..", "breadboard_tests.pdf")
 SIZE, PITCH = 1.95, 1.36          # text height in mm, line pitch in grid units
 NOW, WAIT = "you can do this now", "needs the genuine TL074"
-TOTAL = 12
+TOTAL = 15
 
 def page(n, title, when, firmware):
     sh = Sheet(P, f"step{n:02d}", f"step{n:02d}.kicad_sch", title, paper="A4")
@@ -79,11 +79,13 @@ column(s, 5, 7,
     ("Order", [
         "Now:  1 base and pitch,  2 pulse width,  3 sync,  4 DAC,  5 pitch inputs,  6 pulse width CV inputs.",
         "When the genuine TL074s arrive:  7 test every chip,  8 ramp core,  9 saw output,  10 oscillator 2,  "
-        "11 pulse and sub outputs,  12 saw feedback."]),
+        "11 pulse and sub outputs,  12 saw feedback,  15 mix.",
+        "With a 74HC4051 (DIP-16), any time after step 4:  13 knobs,  14 FM inputs. They need no TL074."]),
     ("Firmware", [
-        "A = the Phase 2 firmware as it is now.   B = A with the DAC on.   C = B with the MCP6004 inputs.",
+        "A = pots, no DAC.   B = A with the DAC.   C = B with the MCP6004 inputs.   D = B with the 74HC4051 and FM.   "
+        "E = C with both: the finished module.",
         "Ask me to flash the right one when a page needs a new letter. The calibration stays in flash from A to B. "
-        "C needs a new calibration (step 5)."]),
+        "C and E need a new calibration (step 5)."]),
     ("Serial monitor", [
         "picocom -b 115200 /dev/ttyUSB0      (Ctrl-A then Ctrl-X to leave)",
         "Keys: c calibrate, i show calibration, s sync OSC2 to OSC1, x external sync, p pause the status line, h help.",
@@ -92,21 +94,22 @@ y = 8.5
 T(s, 63, 7, "Parts for all the steps", 1.8, True)
 y = table(s, 63, y, (17, 9, 28), [
     ("Part", "Quantity", "Used for"),
-    ("MCP6004", "2", "steps 5, 6 (U401) and 12 (U402)"),
-    ("TL074, genuine", "3", "steps 7 to 11 (U501, U601, U701)"),
+    ("MCP6004", "2", "steps 5, 6 (U401) and 12, 14 (U402)"),
+    ("74HC4051, DIP-16", "1", "steps 13 and 14 (U302)"),
+    ("TL074, genuine", "3", "steps 7 to 11, 15 (U501, U601, U701)"),
     ("MCP4728 board", "1", "step 4"),
     ("2N3904", "3", "sync, reset 1, reset 2"),
     ("1N4148", "1", "sync"),
     ("Potentiometer 10k", "7", "steps 1 and 2 (fewer: see step 2)"),
     ("2.2 nF C0G or film", "2", "ramp cores: must not be X7R"),
-    ("Capacitor 2.2 nF, any", "4", "input filters"),
-    ("Capacitor 100 nF", "11", "supply pins and references"),
+    ("Capacitor 2.2 nF, any", "6", "input filters"),
+    ("Capacitor 100 nF", "16", "supply pins, references, knobs"),
     ("Capacitor 10 uF", "4", "3.3 V, DAC, +12 V, -12 V"),
-    ("Resistor 1k", "9", ""), ("Resistor 4.7k", "2", "if the DAC board has no pull-ups"),
-    ("Resistor 10k", "11", "plus 2 for each missing CV pot"), ("Resistor 12k", "2", ""), ("Resistor 18k", "2", "15k to 22k also works"),
-    ("Resistor 20k", "6", "or two 10k in series"), ("Resistor 22k", "2", ""), ("Resistor 30k", "4", ""),
-    ("Resistor 33k", "4", ""), ("Resistor 39k", "2", ""), ("Resistor 47k", "3", ""),
-    ("Resistor 75k", "4", ""), ("Resistor 100k", "5", "")])
+    ("Resistor 1k", "10", ""), ("Resistor 4.7k", "2", "if the DAC board has no pull-ups"),
+    ("Resistor 10k", "13", "plus 2 for each missing CV pot"), ("Resistor 12k", "3", ""), ("Resistor 18k", "2", "15k to 22k also works"),
+    ("Resistor 20k", "7", "or two 10k in series"), ("Resistor 22k", "2", ""), ("Resistor 30k", "4", ""),
+    ("Resistor 33k", "6", ""), ("Resistor 39k", "2", ""), ("Resistor 47k", "4", ""),
+    ("Resistor 75k", "4", ""), ("Resistor 100k", "9", "")])
 T(s, 63, y + 1.5, "Pinouts", 1.8, True)
 for i, t in enumerate(("TL074 and MCP6004, notch at the top, pin 1 at the top left:",
                        "   1 OUT A    2 -A    3 +A    4 V+    5 +B    6 -B    7 OUT B",
@@ -129,7 +132,7 @@ for i, (net, t) in enumerate((("PA9", "RX"), ("PA10", "TX"), (None, "GND"))):
     T(s, 25.7, 27.7 + i, t, 1.2)
 pot(s, "RV901", 50, 17, "PA0", "PITCH (stands in for the 1 V/oct input)")
 pot(s, "RV301", 50, 31, "PA2", "TUNE 1")
-pot(s, "RV302", 72, 31, "PA3", "TUNE 2")
+pot(s, "RV304", 72, 31, "PA3", "TUNE 2")
 C(s, "C902", "10u", 94, 17, "+3V3", "GND")
 T(s, 90, 11, "On the 3.3 V rail", 1.4, True)
 column(s, 5, 39,
@@ -139,7 +142,7 @@ column(s, 5, 39,
         "* Adapter RX goes to PA9 and adapter TX to PA10 (crossed).",
         "* Set both TUNE pots to the middle, then ask me to flash firmware A."]),
     ("Test the start-up", [
-        "* The boot message says 'vco phase 4, firmware A' and 'calibration loaded from flash'.",
+        "* The boot message says 'vco phase 4' or later, 'firmware A' and 'calibration loaded from flash'.",
         "* The status line updates and the LED changes once a second.",
         "* 'pp' stays below about 60 with the pots still.",
         "PA4 to PA7 are still open, so the pw values wander. That is normal until step 2."]),
@@ -161,7 +164,7 @@ column(s, 63, y + 1,
 
 # =========================================================================== 2 pulse width
 s = page(2, "pulse width knobs and CV", NOW, "A")
-for ref, x, yy, net, t in (("RV303", 14, 17, "PA4", "PW 1 knob"), ("RV304", 14, 31, "PA5", "PW 2 knob"),
+for ref, x, yy, net, t in (("RV305", 14, 17, "PA4", "PW 1 knob"), ("RV308", 14, 31, "PA5", "PW 2 knob"),
                            ("RV902", 46, 17, "PA6", "PW CV 1 (stands in for the jack)"), ("RV903", 46, 31, "PA7", "PW CV 2 (stands in for the jack)")):
     pot(s, ref, x, yy, net, t)
 T(s, 76, 12.4, "Not enough pots?", 1.4, True)
@@ -263,12 +266,12 @@ column(s, 63, y + 1,
         "'Not responding': check SCL and SDA for a swap, for the pull-ups, and that neither wire sits at 0 V."]), width=70)
 
 # =========================================================================== 5, 6 CV inputs
-def cv_page(n, title, fw, u, names, adcs, rins, rfs, cfs, rf_v, ref, rtop, rbot, cref, volts, src):
-    s = page(n, title, NOW, fw)
+def cv_page(n, title, fw, u, names, adcs, rins, rfs, cfs, rf_v, ref, rtop, rbot, cref, volts, src, uref="U401", cap="C405", when=NOW):
+    s = page(n, title, when, fw)
     X, YA, YB = 42, 17, 31
     for Y, up, i in ((YA, True, 0), (YB, False, 1)):
         ty = Y - 1 if up else Y + 1
-        inverter(s, MCP6004, "U401", u[i], X, Y, (rins[i], "100k"), (rfs[i], rf_v), names[i], names[i] + "_SUM", adcs[i],
+        inverter(s, MCP6004, uref, u[i], X, Y, (rins[i], "100k"), (rfs[i], rf_v), names[i], names[i] + "_SUM", adcs[i],
                  plus=ref, cf=(cfs[i], "2.2n"), up=up)
         W(s, (X - 9.5, ty), (X - 14, ty)); L(s, names[i], X - 14, ty, "l")
         W(s, (X + 4, Y), (X + 9, Y)); L(s, adcs[i], X + 9, Y, "r")
@@ -279,7 +282,7 @@ def cv_page(n, title, fw, u, names, adcs, rins, rfs, cfs, rf_v, ref, rtop, rbot,
     C(s, cref, "100n", X - 10, m + 2.5, Hn(ref), "GND"); W(s, (X - 10, m), (X - 10, m + 1))
     T(s, X - 9.5, m - 1.3, volts, 1.4)
     pot(s, "RV904", 10, 24, src, "Test voltage")
-    supply(s, MCP6004, "U401", 68, 18, "+3V3", "GND", ("C405",))
+    supply(s, MCP6004, uref, 68, 18, "+3V3", "GND", (cap,))
     return s
 
 s = cv_page(5, "pitch inputs (MCP6004 on 3.3 V)", "C", (1, 2), ("PITCH1_IN", "PITCH2_IN"), ("PA0", "PA1"), ("R401", "R403"), ("R402", "R404"),
@@ -336,7 +339,7 @@ column(s, 63, y + 1,
         "* Optional: an LFO of up to +-5 V gives smooth movement on PB15 and PB7."]), width=70)
 
 # =========================================================================== 7 chip test
-s = page(7, "test every TL074 before using it", WAIT, "A, B or C")
+s = page(7, "test every TL074 before using it", WAIT, "any")
 X, Y = 42, 20
 W(s, (18, Y - 1), (26.5, Y - 1)); L(s, "PA8", 18, Y - 1, "l")
 Rh(s, "R903", "1k", 28, Y - 1, Hn("PA8"), Hn("PLUS")); W(s, (29.5, Y - 1), (X - 3, Y - 1))
@@ -396,7 +399,7 @@ def out(s, X, Y, unit, uref, k, inp, rf, roff, name):
     Rh(s, f"R{k + 3}", "1k", X + 7.5, Y, Hn(name + "_AMP"), Hn(name))
     W(s, (X + 4, Y), (X + 6, Y)); W(s, (X + 9, Y), (X + 11, Y)); L(s, name, X + 11, Y, "r")
 
-s = page(8, "ramp core, oscillator 1", WAIT, "B or C")
+s = page(8, "ramp core, oscillator 1", WAIT, "B to E")
 u = core(s, 1, 25, 2)
 L(s, "RAMP", 51, 25, "r")
 supply(s, TL074, u, 72, 22, "+12V", "-12V", ("C502", "C503"))
@@ -429,7 +432,7 @@ column(s, 63, y + 1,
         "Curved ramp: C501 is probably X7R.",
         "Does not reach 0 V at the top octave: change R505 to 680 ohm."]), width=70)
 
-s = page(9, "saw output, oscillator 1", WAIT, "B or C")
+s = page(9, "saw output, oscillator 1", WAIT, "B to E")
 W(s, (18, 20), (30.5, 20)); L(s, "RAMP", 18, 20, "l")
 T(s, 8, 22, "From U501 pin 7 (step 8)", 1.4)
 out(s, 40, 21, 3, "U501", 507, "RAMP", "20k", "47k", "SAW_OUT")
@@ -451,7 +454,7 @@ column(s, 63, 34,
         "Only negative, from 0 V to -10 V: R509 is missing or not on -12 V.",
         "Stuck at a rail: pins 9 and 10 swapped, or the old link is still on pin 8."]), width=70)
 
-s = page(10, "oscillator 2: ramp core and saw", WAIT, "B or C")
+s = page(10, "oscillator 2: ramp core and saw", WAIT, "B to E")
 u = core(s, 2, 25, 2)
 W(s, (51, 25), (65.5, 25)); W(s, (54, 25), (54, 22), (55, 22)); L(s, "RAMP", 55, 22, "r")
 out(s, 75, 26, 3, u, 607, "RAMP", "20k", "47k", "SAW_OUT")
@@ -474,7 +477,7 @@ column(s, 63, y + 1,
         "* Sweep TUNE 2 slowly: the classic hard sync sound, with OSC2's pitch following OSC1."]), width=70)
 
 # =========================================================================== 11 pulse and sub
-s = page(11, "pulse and sub outputs", WAIT, "A, B or C")
+s = page(11, "pulse and sub outputs", WAIT, "any")
 for x, t, unit, uref, k, inp, name in ((28, "Pulse 1", 4, "U501", 511, "PB15", "PULSE_OUT"), (84, "Sub 1", 1, "U701", 515, "PA11", "SUB_OUT")):
     T(s, x - 20, 9.5, t, 1.4, True)
     W(s, (x - 9.5, 19), (x - 13, 19)); L(s, inp, x - 13, 19, "l")
@@ -502,7 +505,7 @@ column(s, 63, y + 2,
         "Slanted edges of several us: a slow TL074 (step 7)."]), width=70)
 
 # =========================================================================== 12 saw feedback
-s = page(12, "saw feedback to the ADC", WAIT, "B or C, phase 4 version")
+s = page(12, "saw feedback to the ADC", WAIT, "B to E, phase 4 or later")
 for x, uu, rt, rb, ramp, pin in ((22, 1, "R413", "R414", "RAMP1", "PB0"), (66, 2, "R415", "R416", "RAMP2", "PB1")):
     y = 14
     W(s, (x - 8, y - 3), (x, y - 3), (x, y - 2)); L(s, ramp, x - 8, y - 3, "l")
@@ -524,7 +527,7 @@ column(s, 5, 34,
         "* Then connect pin 1 to PB0 and pin 7 to PB1. The pitch and the ramps must not change."]))
 column(s, 63, 34,
     ("Test the ramp calibration", [
-        "* The boot message says 'vco phase 4'. If not, ask me to flash it.",
+        "* The boot message says 'vco phase 4' or later. If not, ask me to flash it.",
         "* Press r: the status line shows 'ramp' for each oscillator, within about 0.2 V of the scope at oct 9.",
         "* Press a and wait about 15 s. Every line should say about 5.000 V, and the end 'saved to flash'.",
         "* On the scope, RAMP stays at about 5 V from oct 3 to oct 10, for both oscillators.",
@@ -533,6 +536,118 @@ column(s, 63, 34,
         "'No ramp on the feedback pin': check U402 and the wire to PB0 or PB1.",
         "'Too tall even with the DAC at 0', oct 2 to 4 only: op-amp or ground offset. Send me the numbers.",
         "'Ramp' stops at 5.5 V: the buffer is at 3.3 V, its limit, which protects the pin."]), width=70)
+
+# =========================================================================== 13 knobs
+s = page(13, "knobs through the 74HC4051", "you can do this once you have a 74HC4051", "D")
+KX, KY = 92, 22
+mux = {"16": "+3V3", "8": Hn("GND"), "7": Hn("GND"), "6": Hn("GND"), "3": Hn("PA2"), "11": Hn("PB3"), "10": Hn("PB4"), "9": Hn("PB5"),
+       **{f"A{c}": Hn("GND") for c in range(4)}}
+for ref, cap, x, ch, name in (("RV301", "C303", 12, 7, "TUNE 1"), ("RV302", "C304", 32, 6, "FINE 1"), ("RV304", "C306", 66, 4, "TUNE 2")):
+    net, y, lane = name.replace(" ", "_"), 15, KY - 3 + ch
+    mux[f"A{ch}"] = Hn(net)
+    s.part("Device:R_Potentiometer", ref, "10k B", G(x), G(y), {"1": "+3V3", "2": Hn(net), "3": "GND"}, fields=at(x - 4, y - 0.5))
+    T(s, x - 4, y - 6, name, 1.4, True)
+    C(s, cap, "100n", x + 4, y + 2.5, Hn(net), "GND")
+    W(s, (x + 1.5, y), (x + 4, y), (x + 10, y), (x + 10, lane), (KX - 4, lane)); W(s, (x + 4, y), (x + 4, y + 1))
+mux["A5"] = Hn("FINE_2")
+R(s, "R904", "10k", 50, 13, "+3V3", Hn("FINE_2")); R(s, "R905", "10k", 50, 18, Hn("FINE_2"), "GND")
+W(s, (50, 14.5), (50, 15.5), (50, 16.5)); W(s, (50, 15.5), (56, 15.5), (56, KY + 2), (KX - 4, KY + 2))
+T(s, 44, 21.5, "FINE 2: fixed\nat the middle", 1.4, True)
+s.part("74xx:74HC4051", "U302", "74HC4051", G(KX), G(KY), mux, rot=180, mirror=True, fields=at(KX + 1, KY - 6.5))
+for c in range(4):
+    W(s, (KX - 4, KY - 3 + c), (KX - 6, KY - 3 + c))
+W(s, (KX - 6, KY), (KX - 6, KY - 3)); PW(s, "GND", (KX - 6, KY - 3), (KX - 9, KY - 3), (KX - 9, KY - 2.5))
+for net, dy in (("PA2", -3), ("PB3", -1), ("PB4", 0), ("PB5", 1)):
+    W(s, (KX + 3, KY + dy), (KX + 7, KY + dy)); L(s, net, KX + 7, KY + dy, "r")
+PW(s, "GND", (KX + 3, KY + 3), (KX + 4, KY + 3), (KX + 4, KY + 7))
+W(s, (KX, KY + 6), (KX, KY + 6.5), (KX - 1, KY + 6.5), (KX - 1, KY + 6)); PW(s, "GND", (KX, KY + 6.5), (KX, KY + 7))
+C(s, "C311", "100n", 105, 13, "+3V3", "GND")
+T(s, 6, 29, "Pins 13, 14, 15 and 12 to GND: both PW knobs and both FM knobs all the way down.\n100k pots also work, with the 100 nF.", 1.4)
+column(s, 5, 36,
+    ("Build", [
+        "* Power off. Take the old wires off PA2, PA3, PA4 and PA5. PA3 to PA5 stay open for now.",
+        "* Pin 16 to 3.3 V. Pins 6, 7 and 8 to GND. C311 next to the chip.",
+        "* Pin 3 to PA2, pin 11 to PB3, pin 10 to PB4, pin 9 to PB5.",
+        "* Every pot you connect needs its 100 nF. Leave none of the eight inputs open.",
+        "* PITCH pot on PA0, PA6 and PA7 at 1.65 V (step 2), as before.",
+        "* Ask me to flash firmware D."]),
+    ("Test the knobs", [
+        "* Press k: the status line now shows every knob in %, and the voltages at the FM inputs.",
+        "* tune1, fine1 and tune2 go from 0 to 100 % with their own pot, and nothing else moves by more than 0.2.",
+        "* fine2 is about 50, the PW and FM knobs 0."]))
+column(s, 63, 36,
+    ("Test the other inputs", [
+        "* Try the FINE 1 pot on pins 5, 12, 13, 14 and 15, one at a time. First take that pin off GND (pin 5: off the "
+        "two 10k), or the pot can short 3.3 V to GND. Pin 2 may stay open meanwhile.",
+        "* Put each pin back afterwards. The knob that moves is:"]), width=70)
+y = table(s, 66, 45, (9.5,) * 5, [("pin 5", "pin 12", "pin 13", "pin 14", "pin 15"), ("fine2", "pw1", "pw2", "fm2", "fm1")])
+column(s, 63, y + 1,
+    ("Test the pitch (press k again)", [
+        "* TUNE 1: two octaves each way, OSC1 only. TUNE 2 the same for OSC2.",
+        "* FINE 1: about 0.167 octave (2 semitones) each way, OSC1 only.",
+        "* Pots still: 'oct' moves by no more than about 0.002."]),
+    ("If it fails", [
+        "All knobs show the same: PB3, PB4 and PB5 do not reach the chip, or pin 6 is not at GND.",
+        "Two knobs swapped, or one shows twice: two of the PB3 to PB5 wires are swapped, or one is loose.",
+        "One knob follows another a little: its 100 nF is missing."]), width=70)
+
+# =========================================================================== 14 FM
+s = cv_page(14, "FM inputs (second MCP6004)", "D", (3, 4), ("FM1_IN", "FM2_IN"), ("PA3", "PA4"), ("R420", "R422"), ("R421", "R423"),
+            ("C409", "C410"), "33k", "FM_REF", ("R424", "20k"), ("R425", "12k"), "C411", "1.24 V", "FM1_IN", "U402", "C408", "after step 13")
+T(s, 84, 11, "The other two op-amps, if step 12 is not built:", 1.4, True)
+T(s, 84, 12.8, "pin 3 and pin 5 to GND,\npin 2 to pin 1,\npin 6 to pin 7.", 1.4)
+T(s, 5, 30, "Then move it to FM2_IN.\nWire an unused input to GND.", 1.4)
+column(s, 5, 42,
+    ("Build", [
+        "* Step 13 must work. U402 runs on 3.3 V, never on +-12 V.",
+        "* Wire both inputs to GND first. Leave PA3 and PA4 open."]),
+    ("Test with the meter, before connecting PA3 and PA4", [
+        "* Pins 10 and 12 are at about 1.24 V.",
+        "* Pins 8 and 14 follow the table on the right.",
+        "* Then connect pin 8 to PA3 and pin 14 to PA4."]),
+    ("Store the zero", [
+        "* Both inputs at GND. Press z, then Enter. It must say 'saved to flash'.",
+        "* Press k: 'fm in' shows 0.00 V for both, within 0.01.",
+        "* With 1 V on FM1_IN it shows 1.00 V, within about 0.03."]))
+T(s, 63, 42, "Input and output", 1.8, True)
+y = table(s, 63, 43.5, (12, 17, 20), [("Input", "pin 8, pin 14", "pitch, FM knob up"), ("0 V", "1.65 V", "no change"), ("1 V", "1.32 V", "+1 octave"),
+                                ("2 V", "0.99 V", "+2 octaves")])
+column(s, 63, y + 1,
+    ("Test the FM", [
+        "* FM knobs down (pins 15 and 14 of the 74HC4051 at GND): the voltage does not change the pitch at all.",
+        "* Take pin 15 off GND, then wire it to 3.3 V, which is FM 1 fully up: OSC1 follows the table. OSC2 does not move.",
+        "* The same for FM2_IN, pin 14 and OSC2.",
+        "* Input at GND, pin 15 from GND to 3.3 V: 'oct' stays within 0.005.",
+        "* Optional: the FINE 1 pot on pin 15 and an LFO in: vibrato, deeper as you turn up. Half way gives a quarter of the full depth."]),
+    ("Note", ["On the module FM 2 follows FM 1 when nothing is plugged in. That is done by the jack, so it is not tested here."]), width=70)
+
+# =========================================================================== 15 mix
+s = page(15, "mix output", WAIT, "B to E")
+X, Y = 46, 19
+inverter(s, TL074, "U701", 3, X, Y, ("R701", "100k"), ("R703", "47k"), "SAW1", "MIX_SUM", "MIX_AMP")
+W(s, (X - 9.5, Y - 1), (X - 13, Y - 1)); L(s, "SAW1", X - 13, Y - 1, "l")
+Rh(s, "R702", "100k", X - 8, Y + 3, Hn("SAW2"), Hn("MIX_SUM")); W(s, (X - 9.5, Y + 3), (X - 13, Y + 3)); L(s, "SAW2", X - 13, Y + 3, "l")
+W(s, (X - 6.5, Y + 3), (X - 5, Y + 3), (X - 5, Y - 1))
+Rh(s, "R704", "1k", X + 7.5, Y, Hn("MIX_AMP"), Hn("MIX_OUT")); W(s, (X + 4, Y), (X + 6, Y)); W(s, (X + 9, Y), (X + 12, Y)); L(s, "MIX_OUT", X + 12, Y, "r")
+T(s, 6, 27, "SAW1 = U501 pin 8, SAW2 = U601 pin 8: the op-amp side of the 1k resistors.\nU701 already has its supply from step 11. Its last op-amp: pin 12 to GND, pin 13 to pin 14.", 1.4)
+column(s, 5, 36,
+    ("Build", [
+        "* Steps 9, 10 and 11 must work.",
+        "* +-12 V off. Remove the link between pins 8 and 9 of U701. Pin 10 stays at GND.",
+        "* Leave the SAW2 end of R702 unconnected at first."]),
+    ("Test", [
+        "* CH1 on SAW1, CH2 on MIX_OUT, oct 8: SAW1 upside down (now rising) and about half as tall, 5 V from top to bottom.",
+        "* Connect SAW2: both saws are there, added together.",
+        "* It never goes beyond about +-5.5 V, and no top or bottom is cut off.",
+        "* The SAW 1 and SAW 2 outputs themselves have not changed.",
+        "* Tune both to almost the same note: the height swells and fades slowly. In the mixer you hear the beating."]))
+column(s, 63, 36,
+    ("How the numbers come out", [
+        "MIX = -0.47 x (SAW1 + SAW2).  Two saws of 10 V each give at most 9.4 V, a normal Eurorack level."]),
+    ("If it fails", [
+        "Only one saw: R701 or R702 is not connected to pin 9.",
+        "Stuck near a rail: pins 9 and 10 swapped, or R703 missing.",
+        "Flat tops: a saw is too tall. Do the ramp calibration first (step 12, key a)."]), width=70)
 
 # =========================================================================== checks and export
 def intended(sheet):
@@ -587,6 +702,8 @@ with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as tmp:
                 print(f"{sh.file}: {p.ref} is {p.value}, module has {mod_val[p.ref]}")
         for net, nodes in want.items():
             there = {mod_net[n] for n in nodes if n in mod_net}
+            if net == "GND":     # a 74HC4051 input at GND = that knob fully down
+                there -= {k for k in there if re.fullmatch(r"(PW|FM)_KNOB[12]", k)}
             if len(there) > 1 or (net in ("GND", "+3V3", "+12V", "-12V") and there - {net}):
                 bad += 1
                 print(f"{sh.file}: {net} joins module nets {there}")

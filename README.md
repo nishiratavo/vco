@@ -27,11 +27,13 @@ Add `FW=` to pick what is wired up; the letters are the ones in
 |---|---|
 | `FW=A` (default) | Pots straight on the ADC pins, no DAC |
 | `FW=B` | A + MCP4728 DAC |
-| `FW=C` | B + MCP6004 input stages: the finished module |
-| `FW=C RF=33` | The same with 33k instead of 39k in the pitch inputs |
+| `FW=C` | B + MCP6004 input stages |
+| `FW=D` | B with the knobs through a 74HC4051, plus FINE knobs and FM inputs |
+| `FW=E` | C with the same: the finished module |
+| `FW=C RF=33` | C (or E) with 33k instead of 39k in the pitch inputs |
 
 For example `make flash FW=C RF=33`. The boot message shows the variant. Recalibrate (`c`) after moving
-between A or B and C.
+between A, B or D and C or E.
 
 Serial port: 115200 8N1, PA9 = TX (to the adapter's RX), PA10 = RX (to the adapter's TX),
 e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
@@ -42,7 +44,9 @@ e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
 | `i` | Show the calibration in use |
 | `a` | Calibrate the ramp heights: plays C2 to C10 on both oscillators, about 15 s, saved to flash. Needs the DAC and the saw feedback (PB0, PB1). |
 | `r` | Show the measured ramp heights in the status line on / off |
-| `d` | Erase the stored calibrations (pitch and ramp), go back to the defaults |
+| `k` | Show the knobs (%) and the FM input voltages instead of the status line on / off. Firmware D, E. |
+| `z` | Store the FM zero: unplug FM 1 and FM 2, Enter. Saved to flash. Firmware D, E. |
+| `d` | Erase the stored calibrations (pitch, ramp and FM zero), go back to the defaults |
 | `s` | Hard sync OSC2 to OSC1 on / off (after a reset it follows the sync switch) |
 | `x` | External sync of OSC1 from PA15 on / off (off after a reset) |
 | `p` | Pause / resume the status line |
