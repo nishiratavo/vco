@@ -1254,7 +1254,7 @@
 (text "SYNC INPUT: rising edge at the jack -> falling edge at PA15" (exclude_from_sim no) (at 309.88 17.78 0) (effects (font (size 1.27 1.27) bold) (justify left top)) (uuid "a1dd47cc-7f50-5404-a719-99514a1114f0"))
 (text "Switches at about 2 V. The diode and the 47k protect\nthe base: +-12 V is safe." (exclude_from_sim no) (at 309.88 20.828 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "af956f4f-0b9e-5e28-83df-a6e0bc3ec1db"))
 (text "SYNC SWITCH: on = OSC2 hard-synced to OSC1" (exclude_from_sim no) (at 309.88 83.82 0) (effects (font (size 1.27 1.27) bold) (justify left top)) (uuid "003d2ae0-87ae-5581-98d9-cb79a610ccdd"))
-(text "PB13, internal pull-up. The firmware does not read it yet." (exclude_from_sim no) (at 309.88 86.868 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "38282eda-4098-5d07-aeac-37d6c8e20a17"))
+(text "PB13, internal pull-up. The s key can override it." (exclude_from_sim no) (at 309.88 86.868 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "8e53fbd5-4c69-56af-af8f-dd6e472cf475"))
 (text "OP-AMP SUPPLIES" (exclude_from_sim no) (at 309.88 129.54 0) (effects (font (size 1.27 1.27) bold) (justify left top)) (uuid "3cb22bb6-66d6-5fdf-8dde-b72c4afab2e9"))
 (text "UNUSED HALVES" (exclude_from_sim no) (at 309.88 175.26 0) (effects (font (size 1.27 1.27) bold) (justify left top)) (uuid "2c1d1fc5-6001-5296-9cd8-39a9660e0bd9"))
 )

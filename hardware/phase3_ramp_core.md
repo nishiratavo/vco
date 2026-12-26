@@ -182,7 +182,7 @@ amplitude is `2 × 2.048 V / (19.9 kHz × 18k × 2.2 nF) ≈ 5.2 V` at every pit
 
 ## Bring-up steps
 
-1. **DAC.** Set `HW_HAS_MCP4728 1` in `vco/inc/config.h`, then flash.
+1. **DAC.** Flash a build with the DAC on: `make flash FW=B` in `vco/`.
    - The boot message must *not* say "MCP4728 not responding".
    - The status line must show `i2c err 0`.
    - Measure VOUTA with a meter: it should match the table above, and double

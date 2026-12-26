@@ -1,9 +1,17 @@
 # VCO firmware - STM32F103C8 (Blue Pill)
 #
-#   make            build build/vco.elf and build/vco.bin
-#   make test       build and run the host tests for the pitch math
-#   make flash      write build/vco.bin with st-flash
+#   make            build build/A/vco.elf and build/A/vco.bin
+#   make test       build and run the host tests
+#   make flash      write the image with st-flash
+#   make all-fw     build and test every variant
 #   make clean
+#
+# Pick what is wired up with FW (see inc/config.h):
+#   FW=A            pots straight on the ADC pins, no DAC (default)
+#   FW=B            A + MCP4728
+#   FW=C            B + MCP6004 input stages: the finished module
+#   FW=C RF=33      the same with 33k instead of 39k in the pitch inputs
+# e.g. make flash FW=C RF=33
 #
 # Uses the startup/linker files from STM32-base and the HAL from
 # STM32-base-STM32Cube, but compiles C as C (the STM32-base makefile used
@@ -13,7 +21,20 @@ DEVICE      = STM32F103xB
 MAPPED      = STM32F103xB
 BASE        = STM32-base
 CUBE        = STM32-base-STM32Cube
-BUILD       = build
+
+FW         ?= A
+RF         ?= 39
+ifeq ($(filter $(FW),A B C),)
+$(error FW must be A, B or C, not "$(FW)")
+endif
+ifeq ($(filter $(RF),30 33 39 40 47),)
+$(error RF must be 30, 33, 39, 40 or 47 (kOhm), not "$(RF)")
+endif
+VARIANT     = $(FW)$(if $(filter C,$(FW)),$(if $(filter-out 39,$(RF)),-$(RF)k))
+FW_FLAGS    = -DHW_FW=HW_FW_$(FW) -DHW_PITCH_RF_K=$(RF)
+
+BUILD       = build/$(VARIANT)
+LIB         = build/lib
 
 TOOLCHAIN  ?= ../tools/bin/arm-none-eabi-
 CC          = $(TOOLCHAIN)gcc
@@ -27,8 +48,8 @@ CMSIS_SRC   = $(CUBE)/CMSIS/STM32F1xx/src/system_stm32f1xx.c
 STARTUP     = $(BASE)/startup/STM32F1xx/$(MAPPED).s
 
 APP_OBJ     = $(APP_SRC:%.c=$(BUILD)/%.o)
-LIB_OBJ     = $(HAL_SRC:%.c=$(BUILD)/%.o) $(CMSIS_SRC:%.c=$(BUILD)/%.o)
-OBJ         = $(APP_OBJ) $(LIB_OBJ) $(BUILD)/startup.o
+LIB_OBJ     = $(HAL_SRC:%.c=$(LIB)/%.o) $(CMSIS_SRC:%.c=$(LIB)/%.o)
+OBJ         = $(APP_OBJ) $(LIB_OBJ) $(LIB)/startup.o
 
 ARCH        = -mcpu=cortex-m3 -mthumb
 CPPFLAGS    = -D$(MAPPED) -DUSE_HAL_DRIVER \
@@ -41,9 +62,9 @@ LDFLAGS     = $(ARCH) -specs=nano.specs -specs=nosys.specs -nostartfiles \
               -L$(BASE)/linker -T$(BASE)/linker/STM32F1xx/$(DEVICE).ld \
               -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/vco.map
 
-HOST_SRC    = tests/test_pitch.c src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c
+HOST_SRC    = tests/test_pitch.c src/pitch.c src/pitch_table.c src/dco_math.c src/pw.c src/settings.c src/debounce.c
 
-.PHONY: all test flash clean
+.PHONY: all all-fw test flash clean
 .DELETE_ON_ERROR:
 
 all: $(BUILD)/vco.bin
@@ -59,15 +80,15 @@ $(BUILD)/vco.bin: $(BUILD)/vco.elf
 
 $(APP_OBJ): $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(APP_WARN) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(FW_FLAGS) $(CFLAGS) $(APP_WARN) -c $< -o $@
 
 # vendor code: compiled quietly
-$(LIB_OBJ): $(BUILD)/%.o: %.c
+$(LIB_OBJ): $(LIB)/%.o: %.c
 	@mkdir -p $(dir $@)
 	@echo "CC $<"
 	@$(CC) $(CPPFLAGS) $(CFLAGS) -w -c $< -o $@
 
-$(BUILD)/startup.o: $(STARTUP)
+$(LIB)/startup.o: $(STARTUP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ARCH) -I$(BASE)/startup -Wa,--defsym,CALL_ARM_SYSTEM_INIT=1 -c $< -o $@
 
@@ -76,7 +97,7 @@ test: $(BUILD)/host/test_pitch
 
 $(BUILD)/host/test_pitch: $(HOST_SRC) $(wildcard inc/*.h)
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -O2 -Wall -Wextra -Iinc $(HOST_SRC) -lm -o $@
+	$(HOSTCC) -std=c11 -O2 -Wall -Wextra -Iinc $(FW_FLAGS) $(HOST_SRC) -lm -o $@
 
 src/pitch_table.c: scripts/gen_pitch_table.py
 	python3 $< > $@
@@ -84,7 +105,13 @@ src/pitch_table.c: scripts/gen_pitch_table.py
 flash: $(BUILD)/vco.bin
 	st-flash --reset write $< 0x08000000
 
+all-fw:
+	$(MAKE) all test FW=A
+	$(MAKE) all test FW=B
+	$(MAKE) all test FW=C
+	$(MAKE) all test FW=C RF=33
+
 clean:
-	rm -rf $(BUILD)
+	rm -rf build
 
 -include $(OBJ:.o=.d)

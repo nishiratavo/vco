@@ -9,20 +9,38 @@
  *  TIM2         PA15 CH1 external sync input (falling edge, pull-up)
  *  I2C2         PB10 SCL, PB11 SDA -> MCP4728;  PB12 -> MCP4728 LDAC
  *  USART1       PA9 TX status/menu, PA10 RX commands, 115200 8N1
+ *  Sync switch  PB13 to GND = OSC2 synced to OSC1 (internal pull-up)
  *  LED          PC13 (active low)
  *  SWD          PA13, PA14
  */
 #ifndef CONFIG_H
 #define CONFIG_H
 
-/* ---- What is actually connected on the breadboard -------------------- */
-/* Set to 1 once the part is wired; unconnected ADC pins float and would
- * make the pitch wander, so their readings are ignored when 0. */
-#define HW_HAS_PITCH2_CV    0   /* PA1: OSC2 pitch CV (else OSC2 follows CV1) */
+/* ---- What is actually connected ----------------------------------------- */
+/* Chosen with `make FW=A|B|C`; the letters are the ones in
+ * hardware/breadboard_tests.pdf.
+ *   A  pots straight on the ADC pins, no DAC
+ *   B  A + MCP4728
+ *   C  B + MCP6004 input stages: the finished module */
+#define HW_FW_A 1
+#define HW_FW_B 2
+#define HW_FW_C 3
+#ifndef HW_FW
+#define HW_FW HW_FW_A
+#endif
+/* Feedback resistor of the pitch input stage in kOhm (R402, R404), used by
+ * C only. `make FW=C RF=33` for a breadboard with 33k instead of 39k. */
+#ifndef HW_PITCH_RF_K
+#define HW_PITCH_RF_K 39
+#endif
+
+/* Unconnected ADC pins float and would make the pitch wander, so their
+ * readings are ignored when these are 0. */
+#define HW_HAS_PITCH2_CV    (HW_FW == HW_FW_C)   /* PA1: OSC2 pitch CV (else OSC2 follows CV1) */
 #define HW_HAS_TUNE_KNOBS   1   /* PA2, PA3 */
 #define HW_HAS_PW_KNOBS     1   /* PA4, PA5 */
 #define HW_HAS_PW_CV        1   /* PA6, PA7 */
-#define HW_HAS_MCP4728      0   /* I2C2 + LDAC */
+#define HW_HAS_MCP4728      (HW_FW >= HW_FW_B)   /* I2C2 + LDAC */
 
 /* ---- Pitch -------------------------------------------------------------- */
 /* Note played with 0 V at the pitch input and the tune knob centred: C2.
@@ -34,10 +52,16 @@
 
 /* Default 1 V/oct front-end, used until a calibration is stored.
  * ADC volts = CV_ADC_V_AT_0V + CV_ADC_V_PER_V * input volts.
- * Current breadboard: 0..8 V -> 0..3.3 V (non-inverting divider).
- * Planned MCP6004 inverting stage (-1..+7 V): 2.85 V at 0 V, -0.4 V/V. */
+ * A, B: 0..8 V -> 0..3.3 V, a pot stands in for the input.
+ * C: MCP6004 inverting stage, 100k in and RF feedback around a reference of
+ * 3.3 V * 20k / (12k + 20k); 39k gives 2.867 V at 0 V and -0.39 V/V. */
+#if HW_FW == HW_FW_C
+#define CV_ADC_V_AT_0V     (3.3 * 20.0 / 32.0 * (1.0 + HW_PITCH_RF_K / 100.0))
+#define CV_ADC_V_PER_V     (-(HW_PITCH_RF_K / 100.0))
+#else
 #define CV_ADC_V_AT_0V     0.0
 #define CV_ADC_V_PER_V     (3.3 / 8.0)
+#endif
 #define CV_ADC_VREF        3.3
 
 /* Calibration: a measured 1 V -> 3 V span more than 25 % away from the
@@ -60,10 +84,14 @@
 #define PW_LIMIT_MIN       3277u    /* 5 %: knob + CV never goes outside */
 #define PW_LIMIT_MAX       62259u   /* 95 % */
 /* PW CV front-end: ADC volts = AT_0V + PER_V * input volts.
- * Breadboard: a pot on PA6/PA7; centre (1.65 V) = no change, ends = -+5 V.
- * Planned MCP6004 inverting stage: same numbers with PER_V = -0.33. */
+ * A, B: a pot on PA6/PA7; centre (1.65 V) = no change, ends = -+5 V.
+ * C: MCP6004 inverting stage, the same numbers with the sign reversed. */
 #define PW_CV_ADC_V_AT_0V  1.65
+#if HW_FW == HW_FW_C
+#define PW_CV_ADC_V_PER_V  (-0.33)
+#else
 #define PW_CV_ADC_V_PER_V  0.33
+#endif
 #define PW_CV_DUTY_PER_V   0.10     /* 10 % per volt: +-5 V covers it all */
 /* One-pole filters at 2 kHz: 4 = ~20 Hz (knob), 2 = ~90 Hz (CV) */
 #define PW_KNOB_SMOOTH_SHIFT 4
@@ -83,6 +111,9 @@
 #define DAC_CH_CHARGE1     0        /* channel A */
 #define DAC_CH_CHARGE2     1        /* channel B */
 #define DAC_MAX_CODE       4095u
+
+/* ---- Sync switch -------------------------------------------------------- */
+#define SYNC_SWITCH_HOLD_MS 20u     /* contact bounce filter */
 
 /* ---- Debug -------------------------------------------------------------- */
 #define DEBUG_BAUD         115200u

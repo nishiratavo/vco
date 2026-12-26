@@ -46,6 +46,13 @@ void board_init(void)
     HAL_GPIO_Init(GPIOC, &g);
     board_led(0);
 
+    /* sync switch: PB13 to GND, open (or not fitted) reads as off */
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    g.Pin = GPIO_PIN_13;
+    g.Mode = GPIO_MODE_INPUT;
+    g.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOB, &g);
+
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
@@ -55,6 +62,11 @@ void board_led(int on)
 {
     /* PC13 LED is active low */
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+}
+
+int board_sync_switch(void)
+{
+    return HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_13) == GPIO_PIN_RESET;
 }
 
 void board_fatal(void)

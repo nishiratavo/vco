@@ -87,6 +87,7 @@ Pitch CV ─► ADC ─► pitch math ─► timer (72 MHz, PSC + ARR)          
 | I2C2 (MCP4728) | PB10 SCL, PB11 SDA, PB12 LDAC |
 | Debug / menu | PA9 USART1 TX, PA10 USART1 RX, 115200 8N1 |
 | External sync in | PA15 (TIM2 CH1, remapped), falling edge |
+| Sync switch | PB13 to GND (internal pull-up): on = OSC2 synced to OSC1 |
 | LED | PC13 |
 | SWD | PA13, PA14 (JTAG pins PA15/PB3/PB4 freed) |
 
@@ -153,7 +154,8 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
   noise is mostly VDDA/internal: give VDDA its own filtering on the PCB.
 - [x] `pp` (raw CV spread per 200 ms window) on the status line.
 - [x] Tune knobs on (`HW_HAS_TUNE_KNOBS`, PA2/PA3, +-2 octaves). Checked on hardware.
-- [ ] CV2 input (`HW_HAS_PITCH2_CV`): code ready, needs a second pitch source to test.
+- [x] CV2 input (`HW_HAS_PITCH2_CV`, firmware C). Checked on hardware through the MCP6004 stage:
+  both inputs track within ~0.02 octave at 0–3 V. Precise calibration waits for the PCB.
 - [x] Calibration over the UART (`c`): 1 V / 3 V readings, plausibility check (+-25 % of the
   expected span, sign must match the front-end), stored at 0x0800FC00 with magic, version and
   CRC-32. Stored values that no longer fit the front-end in config.h are ignored at boot.
@@ -163,21 +165,23 @@ TIM1 uses CH1/CH3N/CH4 (not CH2, and CH3N on PB15 instead of CH3 on PA10) so tha
 - [ ] Optionally, VREFINT correction (would show whether the leftover noise is VDDA).
 - *Done when:* with a bench supply, the scope or a tuner shows ±1–2 cents across 8 octaves.
 
-### Phase 2: Timer outputs complete 🟡 (firmware written, not tested on hardware)
-- [ ] PW knobs (PA4/PA5, 50–95 %) plus PW CV (PA6/PA7, 10 %/V, sum limited to 5–95 %).
-- [ ] Hard sync of OSC2 to OSC1 (`s` key): TIM4 slave reset from ITR0. TIM1's trigger output is
+### Phase 2: Timer outputs complete ✅ (checked on hardware, except the sync switch)
+- [x] PW knobs (PA4/PA5, 50–95 %) plus PW CV (PA6/PA7, 10 %/V, sum limited to 5–95 %).
+- [x] Hard sync of OSC2 to OSC1 (`s` key): TIM4 slave reset from ITR0. TIM1's trigger output is
   OC1REF (the reset pulse), not the update event, which `dco_apply()` masks while writing.
-- [ ] External sync of OSC1 (`x` key): falling edge on PA15 → TIM2 capture → TIM1 ITR1. If OSC2
+- [x] External sync of OSC1 (`x` key): falling edge on PA15 → TIM2 capture → TIM1 ITR1. If OSC2
   is synced to OSC1 it follows too.
-- [ ] External sync input circuit (switches at about 2 V, protects PA15 from ±12 V):
+- [x] External sync input circuit (switches at about 2 V, protects PA15 from ±12 V):
   jack → 100k → base of a 2N3904; 47k and a 1N4148 (cathode to base) from base to GND;
   emitter to GND; collector to PA15 with 10k to 3.3 V.
+- [ ] Sync switch on PB13 (OSC2 to OSC1), debounced. Written, not tested on hardware yet.
+- [x] Build variants for what is wired up: `make FW=A|B|C` (see README).
 - *Done when:* the scope shows all outputs locked together, with no glitches under PWM and sync.
 
 ### Phase 3: Ramp core on a breadboard
 Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core.md`](hardware/phase3_ramp_core.md).
 - Integrator, plus a reset switch (2N3904, or a DG4xx-type analog switch) driven by the reset output.
-- Feed the charge voltage from a pot first, then from the MCP4728 (`HW_HAS_MCP4728`).
+- Feed the charge voltage from a pot first, then from the MCP4728 (`make FW=B` or `FW=C`).
 - *Done when:* the saw stays clean, and its amplitude stays within about ±5% over the range.
 
 ### Phase 4: Amplitude tracking and calibration

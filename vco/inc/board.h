@@ -8,6 +8,7 @@
 
 void board_init(void);           /* HAL, 72 MHz clock, LED, cycle counter */
 void board_led(int on);
+int board_sync_switch(void);     /* 1 = closed (PB13 at GND) */
 void board_fatal(void) __attribute__((noreturn));
 
 /* CPU cycle counter (72 per microsecond) */

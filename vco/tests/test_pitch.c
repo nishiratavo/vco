@@ -8,6 +8,7 @@
 
 #include "dco_math.h"
 #include "config.h"
+#include "debounce.h"
 #include "pitch.h"
 #include "pw.h"
 #include "settings.h"
@@ -250,6 +251,39 @@ static void test_pw(void)
            PW_LIMIT_MAX / 655.36);
 }
 
+static void test_debounce(void)
+{
+    debounce_t d;
+    debounce_init(&d, 1, 0);
+    CHECK(d.state == 1, "position at boot is taken as is");
+
+    debounce_init(&d, 0, 0xFFFFFFF0u);            /* tick counter wraps below */
+    int changes = 0;
+    for (uint32_t i = 0; i < 10; i++)             /* 10 ms of bounce */
+        changes += debounce_update(&d, i & 1, 0xFFFFFFF0u + i, 20);
+    CHECK(changes == 0 && d.state == 0, "bounce ignored");
+    uint32_t at = 0;
+    for (uint32_t i = 10; i < 100; i++)
+        if (debounce_update(&d, 1, 0xFFFFFFF0u + i, 20)) {
+            changes++;
+            at = i;
+        }
+    CHECK(changes == 1 && d.state == 1, "one change (%d)", changes);
+    CHECK(at == 29, "accepted 20 ms after the last bounce (%u)", at);   /* last edge at 9 */
+}
+
+static void test_front_end(void)
+{
+    CHECK(CV_ADC_V_AT_0V >= 0.0 && CV_ADC_V_AT_0V < 3.3, "0 V in range");
+#if HW_FW == HW_FW_C
+    double at0 = CV_ADC_V_AT_0V, per = CV_ADC_V_PER_V;
+    double want = HW_PITCH_RF_K == 39 ? 2.867 : HW_PITCH_RF_K == 33 ? 2.743 : at0;
+    CHECK(fabs(at0 - want) < 0.001, "pitch input at 0 V: %.3f", at0);
+    CHECK(fabs(per + HW_PITCH_RF_K / 100.0) < 1e-9, "pitch input slope %.3f", per);
+    CHECK(PW_CV_ADC_V_PER_V < 0, "PW input inverts");
+#endif
+}
+
 int main(void)
 {
     test_exp2();
@@ -259,6 +293,8 @@ int main(void)
     test_charge();
     test_pw();
     test_settings();
+    test_debounce();
+    test_front_end();
     if (failures) {
         printf("%d check(s) FAILED\n", failures);
         return 1;

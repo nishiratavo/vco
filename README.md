@@ -14,10 +14,24 @@ STM32-base [setup guide](https://stm32-base.org/guides/setup)). The startup and 
 
 ```sh
 cd vco
-make          # firmware -> build/vco.elf, build/vco.bin
-make test     # host unit tests for the pitch math (needs gcc)
+make          # firmware A -> build/A/vco.elf, build/A/vco.bin
+make test     # host unit tests (needs gcc)
 make flash    # flash with st-flash (ST-Link)
+make all-fw   # build and test every variant
 ```
+
+Add `FW=` to pick what is wired up; the letters are the ones in
+[`hardware/breadboard_tests.pdf`](hardware/breadboard_tests.pdf):
+
+| Option | Hardware |
+|---|---|
+| `FW=A` (default) | Pots straight on the ADC pins, no DAC |
+| `FW=B` | A + MCP4728 DAC |
+| `FW=C` | B + MCP6004 input stages: the finished module |
+| `FW=C RF=33` | The same with 33k instead of 39k in the pitch inputs |
+
+For example `make flash FW=C RF=33`. The boot message shows the variant. Recalibrate (`c`) after moving
+between A or B and C.
 
 Serial port: 115200 8N1, PA9 = TX (to the adapter's RX), PA10 = RX (to the adapter's TX),
 e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
@@ -27,7 +41,9 @@ e.g. `picocom -b 115200 /dev/ttyUSB0`. Keys:
 | `c` | Calibrate the pitch input: apply 1 V, Enter, apply 3 V, Enter. Saved to flash. |
 | `i` | Show the calibration in use |
 | `d` | Erase the stored calibration, go back to the defaults |
-| `s` | Hard sync OSC2 to OSC1 on / off (off after a reset) |
+| `s` | Hard sync OSC2 to OSC1 on / off (after a reset it follows the sync switch) |
 | `x` | External sync of OSC1 from PA15 on / off (off after a reset) |
 | `p` | Pause / resume the status line |
 | `h` | Help |
+
+The sync switch (PB13 to GND) also turns the OSC2 sync on and off. The last one used, switch or `s`, wins.

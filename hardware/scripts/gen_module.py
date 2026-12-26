@@ -228,7 +228,7 @@ R(ci, "R419", "10k", SX + 24, SY - 6.5, "+3V3", Hn("SYNC_IN"))
 W(ci, (SX + 24, SY - 2), (SX + 24, SY - 5)); W(ci, (SX + 24, SY - 3.5), (SX + 27, SY - 3.5)); L(ci, "SYNC_IN", SX + 27, SY - 3.5, "r")
 
 T(ci, SX - 4, 31, "SYNC SWITCH: on = OSC2 hard-synced to OSC1", 1.27, True)
-T(ci, SX - 4, 32.2, "PB13, internal pull-up. The firmware does not read it yet.")
+T(ci, SX - 4, 32.2, "PB13, internal pull-up. The s key can override it.")
 ci.part("Switch:SW_SPST", "SW301", "SYNC 1>2", G(SX + 4), G(38), {"1": Hn("GND"), "2": Hn("SYNC_SW")}, fields=at(SX + 4, 35.5, 0.9, just=""))
 PW(ci, "GND", (SX + 2, 38), (SX, 38), (SX, 39)); W(ci, (SX + 6, 38), (SX + 9, 38)); L(ci, "SYNC_SW", SX + 9, 38, "r")
 

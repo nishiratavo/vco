@@ -12,6 +12,7 @@
 #include "config.h"
 #include "cv.h"
 #include "dco.h"
+#include "debounce.h"
 #include "debug.h"
 #include "mcp4728.h"
 #include "pitch.h"
@@ -112,11 +113,29 @@ static void print_help(void)
               "      s sync osc2 to osc1 on/off  x external sync (PA15) on/off\n");
 }
 
+static void print_version(void)
+{
+    debug_str("\nvco phase 2, firmware ");
+    debug_str(HW_FW == HW_FW_A ? "A" : HW_FW == HW_FW_B ? "B" : "C");
+    if (HW_FW == HW_FW_C) {
+        debug_str(" (");
+        debug_u32(HW_PITCH_RF_K);
+        debug_str("k pitch inputs)");
+    }
+    debug_str("\n");
+}
+
+static void set_sync_osc2(int on)
+{
+    dco_sync_osc2(on);
+    debug_str(on ? "osc2 synced to osc1\n" : "osc2 sync off\n");
+}
+
 int main(void)
 {
     board_init();
     debug_init();
-    debug_str("\nvco phase 2\n");
+    print_version();
 
     charge_k = DAC_MAX_CODE * pitch_to_period(PITCH_MAX);
 
@@ -136,6 +155,16 @@ int main(void)
     print_help();
 
     int status_on = 1, sync_osc2 = 0, sync_ext = 0;
+
+    /* The switch sets the sync when it moves (and at boot); the s key can
+     * still flip it, so the last one used wins. */
+    debounce_t sync_switch;
+    debounce_init(&sync_switch, board_sync_switch(), HAL_GetTick());
+    if (sync_switch.state) {
+        sync_osc2 = 1;
+        set_sync_osc2(1);
+    }
+
     uint32_t next_print = HAL_GetTick();
     for (;;) {
         int c = debug_getc();
@@ -156,8 +185,7 @@ int main(void)
             break;
         case 's':
             sync_osc2 = !sync_osc2;
-            dco_sync_osc2(sync_osc2);
-            debug_str(sync_osc2 ? "osc2 synced to osc1\n" : "osc2 sync off\n");
+            set_sync_osc2(sync_osc2);
             break;
         case 'x':
             sync_ext = !sync_ext;
@@ -166,6 +194,13 @@ int main(void)
             break;
         case 'h': case '?': print_help(); break;
         default: break;
+        }
+
+        if (debounce_update(&sync_switch, board_sync_switch(), HAL_GetTick(),
+                            SYNC_SWITCH_HOLD_MS) &&
+            sync_osc2 != sync_switch.state) {
+            sync_osc2 = sync_switch.state;
+            set_sync_osc2(sync_osc2);
         }
 
         if (HW_HAS_MCP4728 && dac_pending) {
