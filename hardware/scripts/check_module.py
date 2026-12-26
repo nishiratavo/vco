@@ -42,6 +42,15 @@ for net, nodes in sorted(want.items()):
 extra = [k for k, v in got.items() if frozenset(v) not in {frozenset(n) for n in want.values()} and not k.startswith("unconnected")]
 for k in extra:
     print("UNEXPECTED net", k, sorted(got[k]))
+# every symbol pin needs a pad with its number, and every numbered pad a pin
+for ref, fp in sorted(P.footprints.items()):
+    lib, name = fp.split(":")
+    base = os.path.join(mod, "vco.pretty") if lib == "vco" else f"/usr/share/kicad/footprints/{lib}.pretty"
+    pads = set(re.findall(r'\(pad "([^"]+)"', open(os.path.join(base, name + ".kicad_mod")).read()))
+    sym = {pin.num for sh in P.sheets for p in sh.parts if p.ref == ref for pin in libpins(p.lib_id)}
+    if pads != sym:
+        bad += 1
+        print(f"FOOTPRINT {ref} {fp}: pads {sorted(pads - sym)} have no pin, pins {sorted(sym - pads)} no pad")
 n_pins = sum(len(v) for v in want.values())
-print(f"{len(want)} nets, {n_pins} pin connections checked, {bad} mismatches, {len(extra)} unexpected")
+print(f"{len(want)} nets, {n_pins} pin connections checked, {bad} mismatches, {len(extra)} unexpected, {len(P.footprints)} footprints")
 sys.exit(1 if bad or extra else 0)

@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "vco")(type "KiCad")(uri "${KIPRJMOD}/vco.pretty")(options "")(descr "VCO: own footprints"))
+)

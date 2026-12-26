@@ -16,14 +16,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kisch import Project, Sheet, q, uid
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "vco")
-P = Project("vco", "Dual Juno-style VCO, Eurorack module", "2026-12-26", "draft 3")
+P = Project("vco", "Dual Juno-style VCO, Eurorack module", "2026-12-26", "draft 4")
 
 from draw import *
 
 # =========================================================================== power
 pw = Sheet(P, "Power", "power.kicad_sch", "Power: Eurorack in, +5 V, +3.3 V, +3.3 VA")
 T(pw, 6, 6, "EURORACK POWER IN", 1.5, True)
-T(pw, 6, 7.5, "10-pin shrouded header, red stripe = pin 1 = -12 V. 1N5819 in each rail: a reversed cable cannot reach the circuit.\n"
+T(pw, 6, 7.5, "10-pin shrouded header, red stripe = pin 1 = -12 V. SS14 in each rail: a reversed cable cannot reach the circuit.\n"
               "10 R + 47 uF filter each rail (as in the Moritz VCO).")
 pw.part("Connector_Generic:Conn_02x05_Odd_Even", "J101", "Eurorack power", G(14), G(24),
         {"1": Hn("-12V_IN"), "2": Hn("-12V_IN"), "9": Hn("+12V_IN"), "10": Hn("+12V_IN"),
@@ -37,7 +37,7 @@ W(pw, (19, 23), (19, 25)); PW(pw, "GND", (19, 24), (22, 24), (22, 25))
 # +12 V: pins 9 and 10 joined over the top
 W(pw, (12, 22), (11, 22), (11, 19), (18, 19), (18, 22), (17, 22))
 W(pw, (18, 19), (28.5, 19))
-pw.part("Diode:1N5819", "D101", "1N5819", G(30), G(19), {"A": Hn("+12V_IN"), "K": Hn("+12V_D")}, rot=180, fields=at(30, 17, 0.8, just=""))
+pw.part("Diode:SS14", "D101", "SS14", G(30), G(19), {"A": Hn("+12V_IN"), "K": Hn("+12V_D")}, rot=180, fields=at(30, 17, 0.8, just=""))
 Rh(pw, "R101", "10", 37, 19, Hn("+12V_D"), Hn("+12V"))
 W(pw, (31.5, 19), (35.5, 19)); PW(pw, "+12V", (38.5, 19), (64, 19), (64, 18))
 C(pw, "C101", "47u 25V", 44, 21.5, Hn("+12V"), "GND", pol=True)
@@ -46,7 +46,7 @@ W(pw, (44, 19), (44, 20)); W(pw, (52, 19), (52, 20))
 # -12 V: pins 1 and 2 joined underneath
 W(pw, (12, 26), (11, 26), (11, 34), (18, 34), (18, 26), (17, 26))
 W(pw, (18, 34), (28.5, 34))
-pw.part("Diode:1N5819", "D102", "1N5819", G(30), G(34), {"K": Hn("-12V_IN"), "A": Hn("-12V_D")}, fields=at(30, 32, 0.8, just=""))
+pw.part("Diode:SS14", "D102", "SS14", G(30), G(34), {"K": Hn("-12V_IN"), "A": Hn("-12V_D")}, fields=at(30, 32, 0.8, just=""))
 Rh(pw, "R102", "10", 37, 34, Hn("-12V_D"), Hn("-12V"))
 W(pw, (31.5, 34), (35.5, 34)); PW(pw, "-12V", (38.5, 34), (64, 34), (64, 35))
 C(pw, "C102", "47u 25V", 44, 31.5, Hn("GND"), Hn("-12V"), pol=True)
@@ -61,23 +61,24 @@ flag("#FLG102", 60, 34, "-12V")
 flag("#FLG103", 70, 29, "GND"); PW(pw, "GND", (70, 29), (70, 30))
 
 T(pw, 6, 43, "LOGIC SUPPLY: +12 V -> 5 V -> 3.3 V", 1.5, True)
-T(pw, 6, 44.5, "Two steps keep the 3.3 V regulator cool. Only the 3.3 V regulator uses +5 V.")
+T(pw, 6, 44.5, "The LP5907 is a low-noise regulator: at most 5.5 V in, and 1 to 10 uF in total on its output (all of +3V3 and +3.3VA together).")
 PW(pw, "+12V", (20.0, 51), (8, 51), (8, 50))
 C(pw, "C105", "330n", 12, 53.5, Hn("+12V"), "GND"); W(pw, (12, 51), (12, 52))
 pw.part("Regulator_Linear:L7805", "U101", "L7805", G(23), G(51), {"IN": Hn("+12V"), "GND": "GND", "OUT": Hn("+5V")}, fields=at(21, 47.6))
 W(pw, (26, 51), (45, 51)); PW(pw, "+5V", (30, 51), (30, 50))
 C(pw, "C106", "100n", 34, 53.5, Hn("+5V"), "GND"); W(pw, (34, 51), (34, 52))
 C(pw, "C107", "10u", 40, 53.5, Hn("+5V"), "GND"); W(pw, (40, 51), (40, 52))
-pw.part("Regulator_Linear:AMS1117-3.3", "U102", "AMS1117-3.3", G(48), G(51), {"VI": Hn("+5V"), "GND": "GND", "VO": Hn("+3V3")}, fields=at(46, 47.6))
+pw.part("Regulator_Linear:LP5907MFX-3.3", "U102", "LP5907MFX-3.3", G(48), G(52), {"IN": Hn("+5V"), "EN": Hn("+5V"), "GND": "GND", "OUT": Hn("+3V3")}, fields=at(46, 47.6))
+W(pw, (45, 52), (44, 52), (44, 51))
 PW(pw, "+3V3", (51, 51), (62, 51), (62, 50))
-C(pw, "C108", "22u", 57, 53.5, Hn("+3V3"), "GND"); W(pw, (57, 51), (57, 52))
+C(pw, "C108", "1u", 57, 53.5, Hn("+3V3"), "GND"); W(pw, (57, 51), (57, 52))
 
 T(pw, 6, 63, "ANALOG 3.3 V: ferrite + capacitors for VDDA, the CV op-amps and the pots", 1.5, True)
 T(pw, 6, 64.5, "The ADC uses VDDA as its reference, so the pitch inputs and their offsets are built from +3.3VA too: supply drift partly cancels.")
 PW(pw, "+3V3", (13, 71), (8, 71), (8, 70))
 pw.part("Device:FerriteBead_Small", "FB101", "600R@100MHz", G(14), G(71), {"1": Hn("+3V3"), "2": Hn("+3.3VA")}, rot=90, fields=at(14, 69, 0.8, just=""))
 PW(pw, "+3.3VA", (15, 71), (38, 71), (38, 70))
-C(pw, "C109", "10u", 21, 73.5, Hn("+3.3VA"), "GND"); W(pw, (21, 71), (21, 72))
+C(pw, "C109", "1u", 21, 73.5, Hn("+3.3VA"), "GND"); W(pw, (21, 71), (21, 72))
 C(pw, "C110", "100n", 27, 73.5, Hn("+3.3VA"), "GND"); W(pw, (27, 71), (27, 72))
 flag("#FLG104", 33, 71, "+3.3VA")
 
@@ -115,9 +116,9 @@ cx = X - 24
 mc.part("Device:Crystal", "Y201", "8MHz", G(cx), G(Y - 7.5), {"1": Hn("OSC_IN"), "2": Hn("OSC_OUT")}, rot=270, fields=at(cx - 1, Y - 11.2, 0.9))
 W(mc, (X - 7, Y - 9), (cx, Y - 9), (cx - 9, Y - 9))
 W(mc, (X - 7, Y - 8), (cx + 2.5, Y - 8), (cx + 2.5, Y - 6), (cx, Y - 6), (cx - 4, Y - 6))
-C(mc, "C208", "20p", cx - 9, Y - 7.5, Hn("OSC_IN"), "GND")
-C(mc, "C209", "20p", cx - 4, Y - 4.5, Hn("OSC_OUT"), "GND")
-T(mc, cx - 13, Y - 13.5, "Load caps: 2 x (CL - 3 pF);\n20 pF suits a 12-13 pF crystal.")
+C(mc, "C208", "33p", cx - 9, Y - 7.5, Hn("OSC_IN"), "GND")
+C(mc, "C209", "33p", cx - 4, Y - 4.5, Hn("OSC_OUT"), "GND")
+T(mc, cx - 13, Y - 13.5, "Load caps: 2 x (CL - 3 pF);\n33 pF suits a 20 pF crystal.")
 # status LED
 W(mc, (X - 7, Y - 6), (X - 8.5, Y - 6), (X - 8.5, Y - 3), (X - 14.5, Y - 3))
 mc.part("Device:LED", "D201", "LED", G(X - 16), G(Y - 3), {"A": Hn("LED_A"), "K": Hn("LED")}, rot=180, fields=at(X - 16, Y - 4.8, 0.8, just=""))
@@ -186,7 +187,7 @@ R(ci, "R301", "4.7k", MX - 13, MY - 4, "+3V3", Hn("SCL")); W(ci, (MX - 13, MY - 
 R(ci, "R302", "4.7k", MX - 9, MY - 4, "+3V3", Hn("SDA")); W(ci, (MX - 9, MY - 2.5), (MX - 9, MY + 1))
 for net, dy in (("CHARGE1", 0), ("CHARGE2", 1)):
     W(ci, (MX + 6, MY + dy), (MX + 9, MY + dy)); L(ci, net, MX + 9, MY + dy, "r")
-cap_bank(ci, [("C301", "100n"), ("C302", "10u")], MX + 20, MY + 1, 6, "+3V3")
+cap_bank(ci, [("C301", "100n"), ("C302", "1u")], MX + 20, MY + 1, 6, "+3V3")
 
 # ---- panel pots: all eight on one ADC pin through a multiplexer. The wires are laned
 # so that none cross: leftmost pot = lowest lane = channel 7.
@@ -199,8 +200,9 @@ for i, name in enumerate(KNOBS):
     x = round(x)
     net = name.replace(" ", "_KNOB")
     mux[f"A{ch}"] = Hn(net)
-    ci.part("Device:R_Potentiometer", f"RV{301 + i}", "10k B", G(x), G(y), {"1": "+3.3VA", "2": Hn(net), "3": "GND"},
-            fields=at(x - 4, y - 0.5), desc=name)
+    # pin 3 is the clockwise end: up = more. MP = metal tabs
+    ci.part("Device:R_Potentiometer_MountingPin", f"RV{301 + i}", "10k B", G(x), G(y), {"3": "+3.3VA", "2": Hn(net), "1": "GND", "MP": "GND"},
+            mirror=True, fields=at(x - 4, y - 2.5), desc=name)
     T(ci, x + 1.5, y - 2, name, 1.27, True)
     C(ci, f"C{303 + i}", "100n", x + 3, y + 2.5, Hn(net), "GND", fields=at(x + 3.7, y + 3.3, 0.9))
     lane = KY - 3 + ch
@@ -233,9 +235,9 @@ jack_in(ci, "J405", "SYNC IN", SX, SY, "SYNC_JACK")
 Rh(ci, "R417", "100k", SX + 8, SY, Hn("SYNC_JACK"), Hn("SYNC_B"))
 W(ci, (SX + 2, SY), (SX + 6.5, SY)); W(ci, (SX + 9.5, SY), (SX + 21, SY))
 R(ci, "R418", "47k", SX + 11, SY + 3.5, Hn("SYNC_B"), "GND"); W(ci, (SX + 11, SY), (SX + 11, SY + 2))
-ci.part("Diode:1N4148", "D401", "1N4148", G(SX + 15), G(SY + 3.5), {"K": Hn("SYNC_B"), "A": "GND"}, rot=270, fields=at(SX + 16, SY + 3))
+ci.part("Diode:1N4148W", "D401", "1N4148W", G(SX + 15), G(SY + 3.5), {"K": Hn("SYNC_B"), "A": "GND"}, rot=270, fields=at(SX + 16, SY + 3))
 W(ci, (SX + 15, SY), (SX + 15, SY + 2))
-ci.part("Transistor_BJT:2N3904", "Q401", "2N3904", G(SX + 23), G(SY), {"B": Hn("SYNC_B"), "E": "GND", "C": Hn("SYNC_IN")}, fields=at(SX + 25, SY - 0.5))
+ci.part("Transistor_BJT:MMBT3904", "Q401", "MMBT3904", G(SX + 23), G(SY), {"B": Hn("SYNC_B"), "E": "GND", "C": Hn("SYNC_IN")}, fields=at(SX + 25, SY - 0.5))
 R(ci, "R419", "10k", SX + 24, SY - 6.5, "+3V3", Hn("SYNC_IN"))
 W(ci, (SX + 24, SY - 2), (SX + 24, SY - 5)); W(ci, (SX + 24, SY - 3.5), (SX + 27, SY - 3.5)); L(ci, "SYNC_IN", SX + 27, SY - 3.5, "r")
 
@@ -280,7 +282,7 @@ def osc(n):
     W(s, (26, Y - 1), (X - 10.5, Y - 1)); W(s, (X - 7.5, Y - 1), (X - 5, Y - 1), (X - 3, Y - 1))
     Ch(s, f"C{b + 1}", "2.2n C0G", X, Y - 5, Hn(isum), Hn(ramp), desc="C0G/NP0 or film: X7R changes with voltage and bends the ramp")
     W(s, (X - 5, Y - 1), (X - 5, Y - 5), (X - 1.5, Y - 5)); W(s, (X + 1.5, Y - 5), (X + 5, Y - 5), (X + 5, Y))
-    s.part("Transistor_BJT:2N3904", f"Q{b + 1}", "2N3904", G(X), G(Y - 10), {"E": Hn(isum), "C": Hn(ramp), "B": Hn(base)},
+    s.part("Transistor_BJT:MMBT3904", f"Q{b + 1}", "MMBT3904", G(X), G(Y - 10), {"E": Hn(isum), "C": Hn(ramp), "B": Hn(base)},
            rot=270, fields=at(X + 1.7, Y - 11.4, 0.9))
     W(s, (X - 5, Y - 5), (X - 5, Y - 9), (X - 2, Y - 9)); W(s, (X + 2, Y - 9), (X + 5, Y - 9), (X + 5, Y - 5))
     Rh(s, r(5), "1k", X - 5, Y - 13, Hn(f"RESET{n}"), Hn(base))
@@ -339,13 +341,39 @@ P.root_text = [f'(text {q(t)} (exclude_from_sim no) (at {G(x)} {G(y)} 0) (effect
     (12, 8, 2.5, "Dual Juno-style DCO, Eurorack module (draft)"),
     (12, 11, 1.27, "Labels with the same name are connected. Supplies are connected on every sheet.\n"
                    "Generated by hardware/scripts/gen_module.py: edit the script, not these files.\n"
-                   "Pin map: PLAN.md. Footprints are not assigned yet (SMD or THT is a PCB-phase decision)."),
+                   "Pin map: PLAN.md. Parts to order: hardware/PARTS.md."),
     (68, 56, 1.27, "Panel: jacks PITCH 1, PITCH 2 (follows 1), FM 1, FM 2 (follows 1), PWM 1, PWM 2, SYNC IN,\n"
                    "SAW, PULSE and SUB 1 and 2, MIX.\n"
                    "Pots TUNE, FINE, PW and FM 1 and 2. Switch SYNC 1>2. LED. Layout: hardware/panel/paper_panel.pdf, B.\n\n"
                    "Rails: +-12 V (ramp cores, outputs), +5 V (only feeds the 3.3 V regulator),\n"
                    "+3V3 (MCU, DAC, sync pull-up), +3.3VA (VDDA, CV op-amps, pots, references).\n\n"
-                   "Not drawn yet: jack protection beyond the inverting inputs, footprints."),
+                   "Not drawn yet: jack protection beyond the inverting inputs."),
 ]]
+
+# =========================================================================== footprints (all soldered by hand)
+R0805, C0805 = "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder", "Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder"
+SO14 = "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm"
+FOOTPRINTS = {     # by symbol
+    "Device:R": R0805, "Device:C": C0805, "Device:C_Polarized": "Capacitor_SMD:CP_Elec_6.3x5.4",
+    "Device:FerriteBead_Small": "Inductor_SMD:L_0805_2012Metric_Pad1.15x1.40mm_HandSolder",
+    "Device:Crystal": "Crystal:Crystal_SMD_HC49-SD_HandSoldering", "Device:LED": "LED_THT:LED_D3.0mm",
+    "Device:R_Potentiometer_MountingPin": "Potentiometer_THT:Potentiometer_Alps_RK09K_Single_Vertical",
+    "Diode:SS14": "Diode_SMD:D_SMA_Handsoldering", "Diode:1N4148W": "Diode_SMD:D_SOD-123",
+    "Transistor_BJT:MMBT3904": "Package_TO_SOT_SMD:SOT-23_Handsoldering",
+    "Regulator_Linear:L7805": "Package_TO_SOT_SMD:TO-252-2",
+    "Regulator_Linear:LP5907MFX-3.3": "Package_TO_SOT_SMD:SOT-23-5_HandSoldering",
+    "MCU_ST_STM32F1:STM32F103CBTx": "Package_QFP:LQFP-48_7x7mm_P0.5mm", "Analog_DAC:MCP4728": "Package_SO:MSOP-10_3x3mm_P0.5mm",
+    TL074: SO14, MCP6004: SO14, "74xx:74HC4051": "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm",
+    JACK: "Connector_Audio:Jack_3.5mm_QingPu_WQP-PJ398SM_Vertical_CircularHoles", "Switch:SW_SPST": "vco:Toggle_SubMini_SPDT",
+    "Connector_Generic:Conn_02x05_Odd_Even": "Connector_IDC:IDC-Header_2x05_P2.54mm_Vertical",
+    "Connector_Generic:Conn_01x03": "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical",
+    "Connector_Generic:Conn_01x05": "Connector_PinHeader_2.54mm:PinHeader_1x05_P2.54mm_Vertical",
+}
+for _sh in P.sheets:
+    for _p in _sh.parts:
+        if not _p.ref.startswith("#"):
+            P.footprints[_p.ref] = FOOTPRINTS[_p.lib_id]
+for _r in ("R101", "R102"):        # up to about 0.1 W each
+    P.footprints[_r] = "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder"
 P.write(OUT)
 print("written to", os.path.abspath(OUT))

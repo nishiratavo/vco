@@ -58,7 +58,7 @@ def table(sh, x, y, widths, rows):
     return y
 
 def pot(sh, ref, x, y, net, title):
-    sh.part("Device:R_Potentiometer", ref, "10k B", G(x), G(y), {"1": "+3V3", "2": Hn(net), "3": "GND"}, fields=at(x - 4, y - 0.5))
+    sh.part("Device:R_Potentiometer", ref, "10k B", G(x), G(y), {"3": "+3V3", "2": Hn(net), "1": "GND"}, mirror=True, fields=at(x - 4, y - 0.5))
     T(sh, x - 4, y - 6, title, 1.4, True)
     W(sh, (x + 1.5, y), (x + 4, y)); L(sh, net, x + 4, y, "r")
 
@@ -104,7 +104,7 @@ y = table(s, 63, y, (17, 9, 28), [
     ("2.2 nF C0G or film", "2", "ramp cores: must not be X7R"),
     ("Capacitor 2.2 nF, any", "6", "input filters"),
     ("Capacitor 100 nF", "16", "supply pins, references, knobs"),
-    ("Capacitor 10 uF", "4", "3.3 V, DAC, +12 V, -12 V"),
+    ("Capacitor 10 uF", "4", "3.3 V, DAC (or 1 uF), +12 V, -12 V"),
     ("Resistor 1k", "10", ""), ("Resistor 4.7k", "2", "if the DAC board has no pull-ups"),
     ("Resistor 10k", "13", "plus 2 for each missing CV pot"), ("Resistor 12k", "3", ""), ("Resistor 18k", "2", "15k to 22k also works"),
     ("Resistor 20k", "7", "or two 10k in series"), ("Resistor 22k", "2", ""), ("Resistor 30k", "4", ""),
@@ -240,7 +240,7 @@ T(s, 6, 29, "Leave R301 and R302 out if the DAC board already has pull-ups:\nmea
 for i, net in enumerate(("VOUTA", "VOUTB")):
     W(s, (X + 6, Y + i), (X + 12, Y + i)); L(s, net, X + 12, Y + i, "r")
 T(s, X + 17, Y - 0.5, "OSC1 charge voltage: measure here", 1.4); T(s, X + 17, Y + 0.9, "OSC2 charge voltage: measure here", 1.4)
-C(s, "C301", "100n", 88, 14, "+3V3", "GND"); C(s, "C302", "10u", 96, 14, "+3V3", "GND")
+C(s, "C301", "100n", 88, 14, "+3V3", "GND"); C(s, "C302", "1u", 96, 14, "+3V3", "GND")
 column(s, 5, 39,
     ("Build", [
         "* SCL to PB10, SDA to PB11, LDAC to PB12, VDD to 3.3 V.",
@@ -545,7 +545,7 @@ mux = {"16": "+3V3", "8": Hn("GND"), "7": Hn("GND"), "6": Hn("GND"), "3": Hn("PA
 for ref, cap, x, ch, name in (("RV301", "C303", 12, 7, "TUNE 1"), ("RV302", "C304", 32, 6, "FINE 1"), ("RV304", "C306", 66, 4, "TUNE 2")):
     net, y, lane = name.replace(" ", "_"), 15, KY - 3 + ch
     mux[f"A{ch}"] = Hn(net)
-    s.part("Device:R_Potentiometer", ref, "10k B", G(x), G(y), {"1": "+3V3", "2": Hn(net), "3": "GND"}, fields=at(x - 4, y - 0.5))
+    s.part("Device:R_Potentiometer", ref, "10k B", G(x), G(y), {"3": "+3V3", "2": Hn(net), "1": "GND"}, mirror=True, fields=at(x - 4, y - 0.5))
     T(s, x - 4, y - 6, name, 1.4, True)
     C(s, cap, "100n", x + 4, y + 2.5, Hn(net), "GND")
     W(s, (x + 1.5, y), (x + 4, y), (x + 10, y), (x + 10, lane), (KX - 4, lane)); W(s, (x + 4, y), (x + 4, y + 1))
@@ -675,9 +675,12 @@ with contextlib.redirect_stdout(io.StringIO()):
 mod_net, mod_val = {}, {}
 for sh in module.sheets:
     for p in sh.parts:
-        mod_val[p.ref] = p.value
+        # the module uses the SMD versions, with other pin numbers on the transistors
+        mod_val[p.ref] = {"MMBT3904": "2N3904", "1N4148W": "1N4148"}.get(p.value, p.value)
     for net, nodes in intended(sh).items():
         for node in nodes:
+            if node[0][0] == "Q":
+                node = (node[0], {"1": "2", "2": "1"}.get(node[1], node[1]))
             mod_net[node] = {"+3.3VA": "+3V3"}.get(net, net)
 
 with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as tmp:

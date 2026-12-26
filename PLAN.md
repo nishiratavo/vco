@@ -214,6 +214,9 @@ Circuit, parts, expected numbers and bring-up steps: [`hardware/phase3_ramp_core
   modulation, not for clean audio-rate FM.
 - [x] `z` key stores the FM zero: 1 % off in the reference would detune by 60 cents at full FM.
 - [x] MIX = -0.47 x (SAW 1 + SAW 2), on the spare part of U701.
+- [x] 3.3 V from an LP5907MFX-3.3 (on hand) behind the 7805: much less noise on the ADC reference than an
+  AMS1117. It allows 5.5 V in and 1 to 10 uF in total on its output; the schematic has 9.7 uF.
+- [x] Footprints assigned and checked against the symbols; parts list in `hardware/PARTS.md`.
 - [ ] Check on hardware: steps 13 to 15 of the breadboard guide.
 - [ ] PCB: 2 layers, one board, all parts soldered by hand (0805, SOIC). Order only after steps 7 to 15 pass.
 - Power: ±12 V in, a reverse-protection diode, 5 V and a clean 3.3 VA rail.

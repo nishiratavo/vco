@@ -183,6 +183,7 @@ class Project:
         self.flat = False    # True: every sheet is a standalone file, labels are boxed pin names
         self.root_uuid = uid(name, "root")
         self.pwr = 0
+        self.footprints = {}    # reference -> library:footprint
 
     # ---- resolve every pin: stub + label/power/no-connect
     def _resolve(self):
@@ -245,8 +246,8 @@ class Project:
         out.append(f'(property "Reference" {q(ref)} (at {g(ref_at[0])} {g(ref_at[1])} {fa}) {FONT}{" (hide yes)" if hide_ref else ""} {just if not hide_ref else ""}))')
         vj = f"(justify {val_just})" if val_just else ""
         out.append(f'(property "Value" {q(value)} (at {g(val_at[0])} {g(val_at[1])} {fa}) {FONT}{" (hide yes)" if hide_val else ""} {vj}))')
-        for k in ("Footprint", "Datasheet"):
-            out.append(f'(property "{k}" "" (at {g(x)} {g(y)} 0) {FONT} (hide yes)))')
+        for k, v in (("Footprint", self.footprints.get(ref, "")), ("Datasheet", "")):
+            out.append(f'(property "{k}" {q(v)} (at {g(x)} {g(y)} 0) {FONT} (hide yes)))')
         out.append(f'(property "Description" {q(desc)} (at {g(x)} {g(y)} 0) {FONT} (hide yes)))')
         for i, (k, v) in enumerate(extra.items()):
             out.append(f'(property {q(k)} {q(v)} (at {g(val_at[0])} {g(val_at[1] + 2.54 * (i + 1))} 0) {FONT} {just}))')
